@@ -12,7 +12,6 @@ static unsigned be(const uint8_t *p){
 int vm_open(tl_vm *v,const uint8_t *data,size_t size,tl_graphics *g,archive *images){
 	memset(v,0,sizeof *v);
 	
-	v->text_foreground = 255;
 	for (int j = 0; j < TL_TEXT_WINDOWS; j++){
 		v->windows[j].foreground = 255;
 		v->windows[j].enabled = 1;
@@ -1218,6 +1217,8 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 			while (pos < n && !terminated) {
 				uint8_t cmd = p[pos++];
 				char ch;
+				const char *word = &ch;
+				size_t word_length = 1;
 				int advance;
 
 				if (text_mode) {
@@ -1226,23 +1227,40 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 						continue;
 					}
 
-					ch = (char)cmd;
+					if (cmd == ' ') {
+						w->cursor_x += v->font->size / 2;
+						continue;
+					}
+
+					/* Collect a word, stopping after a hyphen. */
+					size_t start = pos - 1;
+
+					while (pos < n &&
+						   pos - start < 255 &&
+						   p[pos] != 0 &&
+						   p[pos] != ' ' &&
+						   p[pos - 1] != '-') {
+						pos++;
+					}
+
+					word = (const char *)(p + start);
+					word_length = pos - start;
 				} else {
 					switch (cmd) {
 						case 0x00:
 							terminated = 1;
 							continue;
 
-						case 0x01:
-							/* Set foreground color. */
+						case 0x01: {
 							if (pos >= n) goto malformed;
 
-							v->text_foreground = p[pos++];
+							uint8_t color = p[pos++];
 
 							for (unsigned j = 0; j < TL_TEXT_WINDOWS; j++)
-								v->windows[j].foreground = v->text_foreground;
+								v->windows[j].foreground = color;
 
 							continue;
+						}
 
 						case 0x03:
 							/* Clear window and reset cursor. */
@@ -1285,7 +1303,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 							int cell_width = v->font->size / 2;
 							int field_width = v->names.stride * cell_width;
 							int x = w->text_left + 1;
-							int y = w->cursor_y;
+							int y = w->cursor_y + 2;
 
 							if (len > 0 && name[len - 1] == ':') {
 								/* Center the name, keeping the colon at the end. */
@@ -1398,11 +1416,16 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 					}
 				}
 
-				if (ch == '\0') continue;
+				if (word_length == 0 || word[0] == '\0') continue;
 
-				/* Basic character wrapping. */
-				if (w->cursor_x + (int)v->font->size >
-					w->text_right) {
+				int word_width = font_measure(
+					v->font, word, word_length
+				);
+
+				if (word_width < 0) goto failed;
+
+				/* Wrap before drawing the word. */
+				if (w->cursor_x + word_width >= w->text_right) {
 					w->cursor_x = w->reset_x;
 					w->cursor_y += v->font->size + 4;
 				}
@@ -1410,16 +1433,16 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 				advance = font_draw(
 					v->font,
 					canvas,
-					w->cursor_x,
-					w->cursor_y,
-					&ch,
-					1,
+					w->cursor_x + 1,
+					w->cursor_y + 2,
+					word,
+					word_length,
 					w->foreground
 				);
 
 				if (advance < 0) goto failed;
 
-				w->cursor_x += advance;
+				w->cursor_x += word_width;
 			}
 
 			if (!terminated) goto malformed;
@@ -1439,6 +1462,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 			size_t pos = 4;
 			int cursor_x;
 			uint8_t color;
+			int text_mode = 0;
 
 			if (n < 5) goto malformed;
 
@@ -1451,7 +1475,9 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 				vm_resolve_extended(v, &y) != 0) goto malformed;
 
 			cursor_x = x;
-			color = v->text_foreground;
+			if (v->current_window >= TL_TEXT_WINDOWS) goto malformed;
+
+			color = v->windows[v->current_window].foreground;
 
 			while (pos < n) {
 				uint8_t cmd = p[pos++];
@@ -1460,7 +1486,11 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 
 				switch (cmd) {
 					case 0x00:
-						/* End text stream. */
+						if (text_mode) {
+							text_mode = 0;
+							continue;
+						}
+
 						goto text_done;
 
 					case 0x01:
@@ -1468,7 +1498,6 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 						if (pos >= n) goto malformed;
 
 						color = p[pos++];
-						v->text_foreground = color;
 
 						for (unsigned j = 0;
 							 j < TL_TEXT_WINDOWS; j++)
@@ -1484,7 +1513,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 						break;
 						
 					case 0xff:
-						/* Enter ordinary text-rendering mode. */
+						text_mode = 1;
 						continue;
 
 					default:
@@ -1522,9 +1551,20 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 			break;
 		
 		case 0x73:
-			if (n != 1) goto malformed;
+			if (n != 1)
+				goto malformed;
 
 			v->font_flags = p[0];
+
+			if (v->font) {
+				tl_font_mode mode = (p[0] & 1)
+					? TL_FONT_BOLD
+					: TL_FONT_NORMAL;
+
+				if (font_select(v->font, mode))
+					goto failed;
+			}
+
 			break;
 
 		case 0x75: {
@@ -1534,9 +1574,9 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 
 			background = p[0] ? p[0] : 247;
 
-			v->text_foreground = p[1];
+			v->auxiliary_foreground = p[1];
 
-			for (int j=0; j<TL_TEXT_WINDOWS; j++){
+			for (int j = 0; j < TL_TEXT_WINDOWS; j++) {
 				v->windows[j].background = background;
 				v->windows[j].fill_override = p[2];
 			}

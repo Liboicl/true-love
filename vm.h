@@ -76,7 +76,6 @@ typedef struct {
 	archive *scripts;
 	tl_text_table names;
 	
-	uint8_t text_foreground;
 	uint8_t font_flags;
 	
 	tl_window_style windows[TL_TEXT_WINDOWS];
@@ -114,6 +113,7 @@ typedef struct {
 	int mouse_offset_y;
 	
 	uint8_t auxiliary_mode;
+	uint8_t auxiliary_foreground;
 	int auxiliary_enabled;
 	
 	tl_menu_entry menu_entries[256];

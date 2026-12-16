@@ -23,6 +23,7 @@ int renderer_open(tl_renderer *r)
         renderer_close(r);
         return -1;
     }
+    SDL_RenderSetIntegerScale(r->device, SDL_TRUE);
     return 0;
 }
 int renderer_image(tl_renderer *r, const mrs_image *image)

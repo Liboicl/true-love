@@ -52,11 +52,22 @@ int main(int argc, char **argv)
 		goto done;
 	}
 	
-	if (font_open(&font, "font.ttf", 16) != 0) {
-		fprintf(stderr, "Unable to load font.ttf\n");
-		return 1;
+	char *base_path = SDL_GetBasePath();
+
+	int font_result = font_open_ex(
+		&font,
+		base_path ? base_path : ".",
+		16,
+		0 // 1 for native font matching versus classic Window 98 behavior
+	);
+
+	SDL_free(base_path);
+
+	if (font_result != 0) {
+		fprintf(stderr, "Failed to load font\n");
+		goto done;
 	}
-	
+
 	if (archive_open(&effects, "truelove/EFF") == ARCHIVE_OK) {
 		if (audio_open(&audio, &effects) == 0) {
 			v.audio = &audio;
