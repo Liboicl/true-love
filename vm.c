@@ -1,0 +1,2147 @@
+#include "vm.h"
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+
+static void vm_menu_highlight(tl_vm *v, unsigned index);
+
+static unsigned be(const uint8_t *p){
+	return ((unsigned)p[0]<<8)|p[1];
+}
+
+int vm_open(tl_vm *v,const uint8_t *data,size_t size,tl_graphics *g,archive *images){
+	memset(v,0,sizeof *v);
+	
+	v->text_foreground = 255;
+	for (int j = 0; j < TL_TEXT_WINDOWS; j++){
+		v->windows[j].foreground = 255;
+		v->windows[j].enabled = 1;
+	}
+	
+	v->settings[6] = 1;
+	v->settings[15] = 10;
+
+	/* Audio backends are not implemented yet. */
+	v->settings[4] = 0;
+	v->settings[14] = 0;
+
+	v->settings[7] = 0;
+	v->settings[10] = 1;
+	
+	v->graphics=g;
+	v->images=images;
+	
+	v->auxiliary_enabled = 1;
+	
+	if (!g || !images || !data || size > TL_SCRIPT_CAPACITY) return -1;
+
+	memcpy(v->script_buffer, data, size);
+
+	return dat_open(&v->script,
+					v->script_buffer, size) == DAT_OK ? 0 : -1;
+}
+
+void vm_close(tl_vm *v)
+{
+    if (!v)
+        return;
+
+    text_table_free(&v->names);
+
+    mrs_free(&v->window_skin[0]);
+    mrs_free(&v->window_skin[1]);
+    mrs_free(&v->auxiliary_skin);
+    mrs_free(&v->click_marker);
+}
+
+static int vm_load_end(tl_vm *v){
+    uint8_t buf[256];
+    FILE *f;
+    size_t n;
+
+    if(!v->end_path)
+        return 0;
+
+    f=fopen(v->end_path,"rb");
+    if(!f)
+        return -1;
+
+    n=fread(buf,1,sizeof buf,f);
+    fclose(f);
+
+    if(n!=sizeof buf)
+        return -1;
+
+    memcpy(v->endings,buf,sizeof buf);
+    return 0;
+}
+
+static int vm_resolve(tl_vm *v, uint16_t *value){
+    unsigned index;
+
+    if(*value & 0x8000){
+        index = *value & 0x7fff;
+
+        if(index >= 256)
+            return -1;
+
+        *value = v->variables[index];
+    }
+
+    return 0;
+}
+
+static int vm_resolve_extended(tl_vm *v, uint16_t *value){
+    if((*value & 0xc000) == 0xc000){
+        unsigned limit = *value & 0x3fff;
+
+        if(!limit)
+            return -1;
+
+        *value = (uint16_t)(rand() % limit);
+        return 0;
+    }
+
+    return vm_resolve(v, value);
+}
+
+static int vm_change_script(tl_vm *v, const char *name)
+{
+    char filename[13];
+    uint8_t *data = NULL;
+    size_t size = 0;
+    size_t len = strlen(name);
+    tl_dat parsed;
+
+    if (!v->scripts || len == 0 || len > 8) return -1;
+
+    snprintf(filename, sizeof filename, "%s.DAT", name);
+
+    if (archive_read(v->scripts, filename,
+                     &data, &size) != ARCHIVE_OK) return -1;
+
+    if (size > TL_SCRIPT_CAPACITY ||
+        dat_open(&parsed, data, size) != DAT_OK) {
+        free(data);
+        return -1;
+    }
+
+    memcpy(v->script_buffer, data, size);
+    free(data);
+
+    parsed.data = v->script_buffer;
+    v->script = parsed;
+
+    char *destination = v->script_context
+                      ? v->secondary_script
+                      : v->primary_script;
+
+    memset(destination, 0, 9);
+    memcpy(destination, name, len);
+
+    return 0;
+}
+
+static int vm_menu_release(tl_vm *v,
+                           int button, int x, int y)
+{
+    uint16_t label;
+    size_t target;
+
+    if (button == 1) {
+        if (!v->menu_mouse_down) return 0;
+
+        vm_mouse_motion(v, x, y);
+
+        if (v->menu_selected == 0xffff) {
+            label = v->menu_left_label;
+        } else {
+            label = v->menu_entries[
+                v->menu_selected
+            ].destination_label;
+        }
+
+    } else if (button == 3) {
+        label = v->menu_right_label;
+    } else {
+        return 0;
+    }
+
+    if (dat_label(&v->script, label, &target) != DAT_OK) return -1;
+
+    if (dat_seek(&v->script, target) != DAT_OK) return -1;
+
+    vm_menu_highlight(v, v->menu_selected);
+
+    v->menu_selected = 0xffff;
+    v->menu_pressed = 0xffff;
+    v->menu_mouse_down = 0;
+    v->menu_active = 0;
+
+    v->mouse_x = x;
+    v->mouse_y = y;
+
+    return 1;
+}
+
+int vm_mouse_release(tl_vm *v, int button, int x, int y)
+{
+	
+	fprintf(stderr,
+    "Mouse release: button=%d x=%d y=%d menu=%d input=%d\n",
+    button, x, y,
+    v->menu_active,
+    v->input_waiting);
+    uint16_t label;
+    size_t offset;
+    
+    v->mouse_x = x;
+	v->mouse_y = y;
+
+	if (button == 1)
+		v->mouse_left_down = 0;
+
+	if (button == 3)
+		v->mouse_right_down = 0;
+
+	if (v->menu_active)
+		return vm_menu_release(v, button, x, y);
+		
+    if (!v->input_waiting) return 0;
+
+    switch (button) {
+		case 1:
+			label = v->input_left_label;
+			break;
+
+		case 3:
+			label = v->input_right_label;
+			break;
+
+		default:
+			return 0;
+    }
+
+    if (dat_label(&v->script, label, &offset) != DAT_OK) return -1;
+
+    if (dat_seek(&v->script, offset) != DAT_OK) return -1;
+
+    v->mouse_x = x;
+    v->mouse_y = y;
+    v->input_waiting = 0;
+
+    return 1;
+}
+
+static void vm_menu_parse(tl_menu_entry *entry,
+                          const uint8_t *p)
+{
+    entry->left = be(p);
+    entry->top = be(p + 2);
+    entry->right = be(p + 4);
+    entry->bottom = be(p + 6);
+
+    entry->destination_label = be(p + 8);
+    entry->condition_type = p[10];
+    entry->condition_index = be(p + 11);
+}
+
+static int vm_menu_enabled(const tl_vm *v,
+                           const tl_menu_entry *entry){
+    unsigned index = entry->condition_index;
+
+    switch (entry->condition_type) {
+		case 0:
+			return index < 2048 &&
+				(v->flags[index >> 3] &
+				 (1u << (index & 7))) != 0;
+
+		case 1:
+			return index < 2048 &&
+				(v->flags2[index >> 3] &
+				 (1u << (index & 7))) != 0;
+
+		case 2:
+			return index < 256 &&
+				v->byte_variables[index] != 0;
+
+		case 3:
+			return index < 256 &&
+				v->variables[index] != 0;
+
+		default:
+			return 0;
+    }
+}
+
+static int vm_menu_load(tl_vm *v,
+                        uint16_t label,
+                        unsigned count){
+    tl_dat d = v->script;
+    tl_instruction i;
+    size_t target;
+    unsigned j;
+
+    if (count > 255) return -1;
+
+    if (dat_label(&d, label, &target) != DAT_OK) return -1;
+
+    if (dat_seek(&d, target) != DAT_OK) return -1;
+
+    for (j = 0; j < count; j++) {
+        if (dat_next(&d, &i) != DAT_OK) return -1;
+
+        if (i.opcode != 0xae || i.length != 13) return -1;
+
+        vm_menu_parse(&v->menu_entries[j],
+                      i.payload);
+    }
+
+    v->menu_count = count;
+    v->menu_selected = 0xffff;
+    v->menu_pressed = 0xffff;
+    v->menu_mouse_down = 0;
+
+    return 0;
+}
+
+static int vm_menu_entry_hit(const tl_vm *v,
+                             int x, int y,
+                             unsigned index){
+    const tl_menu_entry *entry;
+
+    if (index >= v->menu_count) return 0;
+
+    entry = &v->menu_entries[index];
+
+    return x >= entry->left &&
+           x < entry->right &&
+           y >= entry->top &&
+           y < entry->bottom &&
+           vm_menu_enabled(v, entry);
+}
+
+static uint16_t vm_menu_hit_test(const tl_vm *v,
+                                 int x, int y){
+    unsigned i;
+
+    for (i = 0; i < v->menu_count; i++) {
+        if (vm_menu_entry_hit(v, x, y, i)) return (uint16_t)i;
+    }
+
+    return 0xffff;
+}
+
+static void vm_menu_highlight(tl_vm *v,
+                              unsigned index){
+    const tl_menu_entry *e;
+
+    if (index >= v->menu_count) return;
+
+    e = &v->menu_entries[index];
+
+    graphics_xor_rect(v->graphics, 0,
+                      e->left, e->top,
+                      e->right - e->left,
+                      e->bottom - e->top,
+                      0x0f);
+}
+
+void vm_mouse_motion(tl_vm *v, int x, int y){
+    uint16_t selected = 0xffff;
+
+    v->mouse_x = x;
+    v->mouse_y = y;
+
+    if (!v->menu_active) return;
+
+    if (v->menu_mouse_down) {
+        if (vm_menu_entry_hit(v, x, y,
+                              v->menu_pressed)) selected = v->menu_pressed;
+    } else {
+        selected = vm_menu_hit_test(v, x, y);
+    }
+
+    if (selected == v->menu_selected) return;
+
+    vm_menu_highlight(v, v->menu_selected);
+
+    v->menu_selected = selected;
+
+    vm_menu_highlight(v, v->menu_selected);
+}
+
+void vm_mouse_down(tl_vm *v, int button, int x, int y)
+{
+    v->mouse_x = x;
+    v->mouse_y = y;
+
+    if (button == 1)
+        v->mouse_left_down = 1;
+
+    if (button == 3)
+        v->mouse_right_down = 1;
+
+    if (!v->menu_active || button != 1)
+        return;
+
+    v->menu_pressed = vm_menu_hit_test(v, x, y);
+    v->menu_mouse_down = 1;
+}
+
+vm_result vm_step(tl_vm *v,uint32_t now){
+	tl_instruction *i=&v->last;
+	const uint8_t *p;
+	size_t n;
+	tl_graphics *g=v->graphics;
+	dat_result r;
+	
+	graphics_update(g, now);
+	graphics_dissolve_update(g, now);
+	animation_update(&v->animation,
+                 &g->surface[0], now);
+
+	if (g->fading || g->dissolve.active) return VM_WAIT;
+
+	if (v->wait_duration) {
+		if ((uint32_t)(now - v->wait_start) >= v->wait_duration) {
+			v->wait_duration = 0;
+			v->wait_blocking = 0;
+		} else if (v->wait_blocking) {
+			return VM_WAIT;
+		}
+	}
+	 
+	if (v->input_waiting) return VM_WAIT;
+	
+	if (v->menu_active) return VM_WAIT;
+	
+	if (graphics_transition_update(v->graphics, now) != 0) {
+		v->error = "Graphics transition failed";
+		return VM_ERROR;
+	}
+
+	if (v->graphics->transition.active) return VM_WAIT;
+		
+	r=dat_next(&v->script,i);
+	if(r==DAT_END){
+		return VM_END;
+	}
+ 
+	if(r!=DAT_OK){
+		v->error="invalid instruction";
+		return VM_ERROR;
+	}
+	
+	p=i->payload;
+	n=i->length;
+	v->error=NULL;
+ 
+	switch(i->opcode){	
+		case 0x17:
+			if (n != 1) goto malformed;
+
+			v->auxiliary_mode = (p[0] == 1) ? 3 : p[0];
+			v->auxiliary_enabled = (v->auxiliary_mode == 0);
+
+			break;
+
+		case 0x19:{
+			const uint8_t *z;
+			char name[13];
+			size_t len, sz;
+			uint8_t *data;
+			unsigned stride;
+			text_table_result rc;
+
+			if(n < 3) goto malformed;
+
+			stride = p[0];
+
+			z = memchr(p + 1, 0, n - 1);
+			if(!z) goto malformed;
+
+			len = (size_t)(z - (p + 1));
+
+			if(!len || len > 8 || stride < 2) goto malformed;
+
+			memcpy(name, p + 1, len);
+			memcpy(name + len, ".DAT", 5);
+
+			if(!v->scripts){
+				v->error = "Script archive unavailable";
+				goto failed;
+			}
+
+			if(archive_read(v->scripts, name, &data, &sz) != ARCHIVE_OK){
+				v->error = "Text table resource not found";
+				goto failed;
+			}
+
+			rc = text_table_decode(&v->names, data, sz, stride, 256);
+
+			free(data);
+
+			if(rc != TEXT_TABLE_OK){
+				v->error = "Text table decode failed";
+				goto failed;
+			}
+
+			fprintf(stderr,
+				"Loaded text table: %s (%zu entries, stride=%zu)\n",
+				name, v->names.count, v->names.stride);
+
+				break;
+		}
+		
+		case 0x1b: {
+			char buffer[256];
+			unsigned index, count, start;
+
+			if (n != 3) goto malformed;
+
+			index = p[0];
+			count = p[1];
+			start = p[2];
+
+			if (start + count > 256) goto malformed;
+
+			for (unsigned j = 0; j < count; j++)
+				buffer[j] =
+					(char)(v->variables[start + j] & 0xff);
+
+			buffer[count] = '\0';
+
+			if (text_table_set(&v->names, index, buffer) != 0) goto failed;
+			
+			printf("Text table [%u] = \"%s\"\n", index, buffer);
+
+			break;
+		}
+
+	case 0x23:{
+		uint8_t record;
+		tl_save *s;
+
+		if(n!=3) goto malformed;
+
+		record=(uint8_t)((p[0]+0x54)*3+p[1]);
+		s=&v->saves[record];
+
+		memcpy(s->flags,v->flags,sizeof s->flags);
+		memcpy(s->flags2,v->flags2,sizeof s->flags2);
+		memcpy(s->variables,v->variables,sizeof s->variables);
+		memcpy(v->saves[record].byte_variables,
+			   v->byte_variables,
+			   sizeof v->byte_variables);
+
+		s->valid=1;
+
+		fprintf(stderr,"Saved state: record=%u\n", (unsigned)record);
+		break;
+	}
+	case 0x24:{
+		uint8_t record;
+		tl_save *s;
+
+		if(n!=3) goto malformed;
+		if(!p[2]) goto unsupported;
+
+		record=(uint8_t)((p[0]+0x54)*3+p[1]);
+		s=&v->saves[record];
+
+		if(!s->valid){
+			v->error="save record not initialized";
+			goto failed;
+		}
+
+		memcpy(v->flags,s->flags,sizeof s->flags);
+		memcpy(v->flags2,s->flags2,sizeof s->flags2);
+		memcpy(v->variables,s->variables,sizeof s->variables);
+		memcpy(v->byte_variables,
+			   v->saves[record].byte_variables,
+			   sizeof v->byte_variables);
+
+		fprintf(stderr,"Loaded state: record=%u\n", (unsigned)record);
+		break;
+	}
+	case 0x28:{
+		unsigned label;
+		size_t offset;
+
+		if(n!=2) goto malformed;
+
+		label=be(p);
+
+		if(dat_label(&v->script,label,&offset)!=DAT_OK){
+			v->error="dat_label failed";
+			goto failed;
+		}
+
+		if(dat_seek(&v->script,offset)!=DAT_OK){
+			v->error="dat_seek failed";
+			goto failed;
+		}
+
+		break;
+	}
+	
+		case 0x2b: {
+			unsigned label;
+			size_t offset;
+			size_t return_address;
+
+			if (n != 2) goto malformed;
+
+			if (v->return_depth >= TL_RETURN_STACK_CAPACITY){
+				v->error = "Return stack overflow";
+				goto failed;
+			}
+
+			label = be(p);
+			return_address = v->script.pc;
+
+			if (dat_label(&v->script, label, &offset) != DAT_OK){
+				v->error = "Invalid subroutine label";
+				goto failed;
+			}
+
+			if (dat_seek(&v->script, offset) != DAT_OK){
+				v->error = "Invalid subroutine address";
+				goto failed;
+			}
+
+			v->return_stack[v->return_depth++] = return_address;
+
+			break;
+		}
+		
+		case 0x30:
+			if (n != 0) goto malformed;
+
+			for (unsigned j = 0; j < TL_TEXT_WINDOWS; j++) {
+				v->windows[j].visible = 0;
+				v->windows[j].state = 0;
+			}
+
+			canvas_clear(&v->graphics->surface[0], 0);
+			break;
+
+	case 0x31:case 0x32:case 0x34:case 0x35:
+		if(n)goto malformed;
+		if(i->opcode==0x31)graphics_blank(g,1);
+		if(i->opcode==0x34)graphics_blank(g,0);
+		if(i->opcode==0x32){memset(g->display,0,sizeof g->display);graphics_blank(g,0);graphics_fade(g,0,now,533);}
+		if(i->opcode==0x35)graphics_fade(g,1,now,533);
+		break;
+ case 0x33:{
+  const uint8_t *z=memchr(p,0,n);char name[13];size_t len,sz;uint8_t *data;unsigned flags;int x=0,y=0,rc;mrs_image im={0};
+  if(!z)goto malformed;
+  len=(size_t)(z-p);if(!len||len>8||n<len+2)goto malformed;
+  flags=z[1];if(flags&~3u)goto unsupported;
+  if(n!=len+2+((flags&2)?4:0))goto malformed;
+  memcpy(name,p,len);memcpy(name+len,".MRS",5);
+  if(flags&2){x=be(z+2);y=be(z+4);if(x>=640||y>=400)goto unsupported;}
+  if(archive_read(v->images,name,&data,&sz)!=ARCHIVE_OK){v->error="MRS resource not found/readable";goto failed;}
+  rc=mrs_decode(data,sz,&im);free(data);if(rc!=MRS_OK){v->error="MRS decode failed";goto failed;}
+	if(!(flags&2)){
+		x=im.header[8]|(im.header[9]<<8);
+		y=im.header[10]|(im.header[11]<<8);
+	}
+  /* Match the original engine's index-zero remapping. */
+	for (size_t j = 0;
+		 j < (size_t)im.width * im.height; j++) {
+		if (im.pixels[j] == 0)
+			im.pixels[j] = 247;
+	}
+
+	memcpy(im.palette[247], im.palette[0], 3);
+  rc = graphics_load(g, flags & 1, &im, x, y);
+  mrs_free(&im);
+  
+  if(rc) goto failed;
+  break;}
+  
+		case 0x36: {
+			uint16_t sx, sy, w, h, dx, dy;
+
+			if (n < 16) goto malformed;
+
+			sx = be(p + 3);
+			sy = be(p + 5);
+			w  = be(p + 7);
+			h  = be(p + 9);
+			dx = be(p + 12);
+			dy = be(p + 14);
+
+			if (vm_resolve(v, &sx) ||
+				vm_resolve(v, &sy) ||
+				vm_resolve(v, &w)  ||
+				vm_resolve(v, &h)  ||
+				vm_resolve(v, &dx) ||
+				vm_resolve(v, &dy))
+				goto failed;
+
+			sx &= 0xfff8;
+			dx &= 0xfff8;
+
+			switch (p[0]) {
+				case 0x00:
+				case 0x02:
+					if (n != 16)
+						goto malformed;
+
+					if (graphics_blit(
+							g, p[2], p[11],
+							sx, sy, w, h,
+							dx, dy, -1))
+						goto failed;
+
+					break;
+					
+				case 0x16:
+				case 0x17: {
+					if (n != 22) goto malformed;
+
+					uint16_t parameter1 = be(p + 16);
+					uint16_t parameter2 = be(p + 18);
+					uint16_t parameter3 = be(p + 20);
+
+					if (vm_resolve(v, &parameter1) != 0 ||
+						vm_resolve(v, &parameter2) != 0 ||
+						vm_resolve(v, &parameter3) != 0) goto malformed;
+
+					if (graphics_transition_start(
+							v->graphics,
+							p[0], p[1],
+							p[2], p[11],
+							sx, sy,
+							w, h,
+							dx, dy,
+							parameter1,
+							parameter2,
+							parameter3,
+							now) != 0) goto failed;
+
+					break;
+				}
+
+				case 0x1d: {
+					uint16_t spacing, block, duration;
+
+					if (n != 22)
+						goto malformed;
+
+					spacing  = be(p + 16);
+					block    = be(p + 18);
+					duration = be(p + 20);
+
+					if (vm_resolve(v, &spacing) ||
+						vm_resolve(v, &block) ||
+						vm_resolve(v, &duration))
+						goto failed;
+
+					if (graphics_dissolve(
+							g, p[2],
+							sx, sy, w, h,
+							dx, dy,
+							p[1], p[11],
+							spacing, block, duration,
+							now))
+						goto failed;
+
+					break;
+				}
+
+				default:
+					goto unsupported;
+			}
+
+			break;
+		}
+		
+		case 0x38: {
+			char filename[13];
+			size_t len = 0;
+
+			uint8_t *data = NULL;
+			size_t size = 0;
+
+			while (len < n && p[len] != 0){
+				len++;
+			}
+
+			if (!len || len > 8 || n != len + 2) goto malformed;
+
+			snprintf(filename, sizeof filename,
+					 "%.*s.MRS", (int)len, (const char *)p);
+
+			if (archive_read(v->images, filename,
+							 &data, &size) != ARCHIVE_OK) {
+				v->error = "Unable to read animation";
+				goto failed;
+			}
+
+			int result = animation_load(&v->animation,
+										data, size);
+
+			free(data);
+
+			if (result != 0) {
+				v->error = "Unable to decode animation";
+				goto failed;
+			}
+
+			break;
+		}
+		
+		case 0x39:
+			if (n != 0) goto malformed;
+
+			animation_disable_all(&v->animation,
+								  &g->surface[0]);
+			break;
+		
+		case 0x3a: {
+			if (n != 10) goto malformed;
+
+			uint8_t color = p[0];
+			unsigned surface = p[1] >> 2;
+			unsigned mode = p[1] & 3;
+
+			uint16_t x = be(p + 2);
+			uint16_t y = be(p + 4);
+			uint16_t width = be(p + 6);
+			uint16_t height = be(p + 8);
+
+			if (vm_resolve(v, &x) ||
+				vm_resolve(v, &y) ||
+				vm_resolve(v, &width) ||
+				vm_resolve(v, &height)) goto malformed;
+
+			switch (mode) {
+				case 0:
+					if (graphics_fill(v->graphics, surface,
+									  x, y, width, height, color)) goto failed;
+					break;
+					
+				case 1:
+					if (graphics_xor_rect(v->graphics, surface,
+										  x, y, width, height, color))
+						goto failed;
+					break;
+
+				default:
+					goto unsupported;
+			}
+
+			break;
+		}
+
+		case 0x3c:
+			if(n!=5) goto malformed;
+			switch(p[0]){
+				case 0: {
+					unsigned index = p[1] ? p[1] : 247;
+
+					if (index != 255) {
+						g->surface[0].palette[index][0] = (uint8_t)(p[3] * 17);
+						g->surface[0].palette[index][1] = (uint8_t)(p[4] * 17);
+						g->surface[0].palette[index][2] = (uint8_t)(p[2] * 17);
+					}
+
+					break;
+				}
+				case 1:
+					graphics_activate(g);
+					break;
+				case 2:
+					graphics_save_palette(v->graphics);
+					break;
+
+				case 3:
+					graphics_restore_palette(v->graphics);
+					break;
+				case 4:
+					graphics_fade(g,0,now,(uint32_t)p[1]*8000/15);
+					break;
+				case 5:
+					if(graphics_copy_palette(g,1,0)) goto failed;
+					break;
+				default:
+					goto unsupported;
+			}
+			break;
+			
+			case 0x40:
+			case 0x41: {
+				if (n != 5) goto malformed;
+
+				uint8_t *flags = i->opcode == 0x40
+							   ? v->flags2
+							   : v->flags;
+
+				if (flags[p[0]] & p[1]) {
+					size_t offset;
+
+					if (dat_label(&v->script, be(p + 2), &offset) != DAT_OK) goto failed;
+
+					if (dat_seek(&v->script, offset) != DAT_OK) goto failed;
+				}
+
+				break;
+			}
+			
+		case 0x43: {
+			if (n != 5) goto malformed;
+
+			int8_t value = (int8_t)v->byte_variables[p[0]];
+			uint8_t op = p[1];
+			int8_t compare = (int8_t)p[2];
+			int condition;
+
+			switch (op) {
+				case 0:
+					condition = (value <= compare);
+					break;
+
+				case 1:
+					condition = (value == compare);
+					break;
+
+				default:
+					condition = (value >= compare);
+					break;
+			}
+
+			if (condition) {
+				size_t offset;
+
+				if (dat_label(&v->script, be(p + 3),
+							  &offset) != DAT_OK) goto failed;
+
+				if (dat_seek(&v->script, offset) != DAT_OK)
+					goto failed;
+			}
+
+			break;
+		}
+			
+		case 0x44: {
+			int16_t value;
+			int16_t compare;
+			int condition;
+			size_t target;
+
+			if (n != 6) goto malformed;
+
+			value = (int16_t)v->variables[p[0]];
+			compare = (int16_t)be(p + 2);
+
+			switch (p[1]) {
+				case 0:
+					condition = value <= compare;
+					break;
+
+				case 1:
+					condition = value == compare;
+					break;
+
+				default:
+					condition = value >= compare;
+					break;
+			}
+
+			if (condition) {
+				if (dat_label(&v->script, be(p + 4),
+							  &target) != DAT_OK) goto malformed;
+
+				if (dat_seek(&v->script, target) != DAT_OK) goto malformed;
+			}
+
+			break;
+		}
+		
+		case 0x45: {
+			if (n != 4) goto malformed;
+
+			uint8_t index = p[0];
+			uint8_t value = p[1];
+
+			if (index >= TL_SETTINGS_COUNT) goto malformed;
+
+			if (v->settings[index] == value) {
+				size_t offset;
+
+				if (dat_label(&v->script, be(p + 2),
+							  &offset) != DAT_OK)
+					goto failed;
+
+				if (dat_seek(&v->script, offset) != DAT_OK)
+					goto failed;
+			}
+
+			break;
+		}
+		
+		case 0x48: {
+			if (n != 2) goto malformed;
+
+			v->flags2[p[0]] |= p[1];
+
+			break;
+		}
+
+	case 0x49:
+		if(n!=3) goto malformed;
+
+		if(p[2]){
+			v->flags[p[0]] |= p[1];
+		}else{
+			v->flags[p[0]] &= (uint8_t)~p[1];
+		}
+		break;
+		
+	case 0x4B:
+		if (n != 2) goto malformed;
+
+		if (p[1] == 0){
+			v->byte_variables[p[0]] = 0;
+		}else{
+			v->byte_variables[p[0]] += p[1];
+		}
+
+		break;
+	// vm_add_or_reset_word
+	case 0x4C: {
+		if (n != 3) goto malformed;
+
+		uint8_t index = p[0];
+		uint16_t value = be(p + 1);
+
+		if (value == 0){
+			v->variables[index] = 0;
+		}else{
+			v->variables[index] += value;
+		}
+
+		break;
+	}
+	
+	case 0x4d:
+		if (n != 2) goto malformed;
+
+		if (p[0] >= TL_SETTINGS_COUNT){
+			v->error = "Invalid settings index";
+			goto failed;
+		}
+
+		v->settings[p[0]] = p[1];
+		break;
+		
+		case 0x52: {
+			char name[9];
+			size_t len = 0;
+
+			while (len < n && p[len] != 0){
+				len++;
+			}
+
+			if (len == 0 || len > 8 || n != len + 2) goto malformed;
+
+			memcpy(name, p, len);
+			name[len] = '\0';
+
+			size_t continuation = v->script.pc;
+			int previous_context = v->script_context;
+
+			v->script_context = 1;
+
+			if (vm_change_script(v, name) != 0) {
+				v->script_context = previous_context;
+				v->error = "Unable to change script";
+				goto failed;
+			}
+
+			v->continuation_pc = continuation;
+
+			break;
+		}
+		
+		case 0x53: {
+			if (n != 3) goto malformed;
+
+			if (!v->end_path) goto failed;
+
+			uint8_t mode = p[0];
+			uint8_t index = p[1];
+			uint8_t value = p[2];
+
+			if (mode != 1 && mode != 2) {
+				FILE *f = fopen(v->end_path, "rb");
+
+				if (!f) goto failed;
+
+				size_t count = fread(v->endings, 1,
+									 sizeof v->endings, f);
+
+				fclose(f);
+
+				if (count != sizeof v->endings) goto failed;
+			}
+
+			if (mode != 2)
+				v->endings[index] = value;
+
+			FILE *f = fopen(v->end_path, "r+b");
+
+			if (!f) goto failed;
+
+			size_t count = fwrite(v->endings, 1,
+								  sizeof v->endings, f);
+
+			int result = fclose(f);
+
+			if (count != sizeof v->endings || result != 0) goto failed;
+
+			break;
+		}
+
+	case 0x54:{
+		size_t offset;
+
+		if(n!=5) goto malformed;
+
+		if(p[0]==0){
+			if(vm_load_end(v)){
+				v->error="unable to read END file";
+				goto failed;
+			}
+		}
+
+		if(v->endings[p[1]]==p[2]){
+			if(dat_label(&v->script,be(p+3),&offset)!=DAT_OK ||
+				dat_seek(&v->script,offset)!=DAT_OK){
+				v->error="invalid conditional jump target";
+				goto failed;
+			}
+		}
+
+		break;
+	}
+	
+		case 0x61: {
+			const uint8_t *z;
+			size_t len;
+
+			if (n < 3) goto malformed;
+
+			z = memchr(p, 0, n);
+			if (!z) goto malformed;
+
+			len = (size_t)(z - p);
+
+			if (!len || len > 8 || n != len + 3) goto malformed;
+
+			/* Original engine skips MIDI when unavailable or disabled. */
+			if (!v->settings[7] || v->settings[10]) break;
+
+			/* MIDI loading and playback not implemented yet. */
+			goto unsupported;
+		}
+		
+		case 0x62:
+			if (n != 0) goto malformed;
+
+			/* TODO: MIDI operation at 0x406fc0. */
+			break;
+	
+		case 0x63:
+			if (n != 0) goto malformed;
+
+			v->midi_playing = 0;
+			break;
+			
+		case 0x66: {
+			char name[9] = {0};
+			size_t len = 0;
+
+			while (len < n && p[len] != 0)
+				len++;
+
+			if (!len || len > 8 || n != len + 2)
+				goto malformed;
+
+			if (audio_busy(v->audio)) {
+				v->script.pc = i->offset;
+				return VM_WAIT;
+			}
+
+			memcpy(name, p, len);
+
+			if (strncmp(name, "SE", 2) != 0 &&
+				!v->settings[4])
+				break;
+
+			if (!v->settings[14] || !v->audio)
+				break;
+
+			if (audio_play(v->audio, name) != 0)
+				fprintf(stderr, "Audio playback failed: %s\n",
+						name);
+
+			break;
+		}
+		
+		case 0x67:
+			if (n != 0) goto malformed;
+
+			if (v->settings[14] && audio_busy(v->audio)) {
+				v->script.pc = i->offset;
+				return VM_WAIT;
+			}
+
+			break;
+	
+		case 0x70: {
+			size_t pos = 0;
+			int terminated = 0;
+			int text_mode = 0;
+
+			if (!v->font) goto failed;
+
+			if (v->current_window >= TL_TEXT_WINDOWS) goto malformed;
+
+			tl_window_style *w = &v->windows[v->current_window];
+			tl_canvas *canvas = &v->graphics->surface[0];
+
+			while (pos < n && !terminated) {
+				uint8_t cmd = p[pos++];
+				char ch;
+				int advance;
+
+				if (text_mode) {
+					if (cmd == 0x00) {
+						text_mode = 0;
+						continue;
+					}
+
+					ch = (char)cmd;
+				} else {
+					switch (cmd) {
+						case 0x00:
+							terminated = 1;
+							continue;
+
+						case 0x01:
+							/* Set foreground color. */
+							if (pos >= n) goto malformed;
+
+							v->text_foreground = p[pos++];
+
+							for (unsigned j = 0; j < TL_TEXT_WINDOWS; j++)
+								v->windows[j].foreground = v->text_foreground;
+
+							continue;
+
+						case 0x03:
+							/* Clear window and reset cursor. */
+							w->cursor_x = w->reset_x;
+							w->cursor_y = w->text_top;
+
+							if (w->fill_override || w->visible) {
+								for (int y = w->text_top;
+									 y < w->text_bottom; y++) {
+									if (y < 0 || y >= TL_HEIGHT) continue;
+
+									for (int x = w->text_left;
+										 x < w->text_right; x++) {
+										if (x < 0 || x >= TL_WIDTH) continue;
+
+										canvas->pixels[y * TL_WIDTH + x] =
+											w->background;
+									}
+								}
+							}
+
+							continue;
+							
+						case 0x04: {
+							/* Display speaker name from text table. */
+							if (pos >= n) goto malformed;
+
+							const char *name = text_table_get(
+								&v->names, p[pos++]
+							);
+
+							if (!name) goto failed;
+
+							size_t len = 0;
+
+							while (len < v->names.stride && name[len] != '\0'){
+								len++;
+							}
+
+							int cell_width = v->font->size / 2;
+							int field_width = v->names.stride * cell_width;
+							int x = w->text_left + 1;
+							int y = w->cursor_y;
+
+							if (len > 0 && name[len - 1] == ':') {
+								/* Center the name, keeping the colon at the end. */
+								int name_width = font_measure(
+									v->font, name, len - 1
+								);
+
+								if (name_width < 0) goto failed;
+
+								int available = field_width - cell_width;
+								int offset = (available - name_width) / 2;
+
+								if (offset < 0) offset = 0;
+
+								if (font_draw(v->font, canvas,
+											  x + offset, y,
+											  name, len - 1,
+											  w->foreground) < 0) goto failed;
+
+								if (font_draw(v->font, canvas,
+											  x + available, y,
+											  ":", 1,
+											  w->foreground) < 0) goto failed;
+							} else {
+								if (font_draw(v->font, canvas,
+											  x, y,
+											  name, len,
+											  w->foreground) < 0) goto failed;
+							}
+
+							w->cursor_x = x + field_width;
+							w->reset_x = w->cursor_x;
+
+							continue;
+						}
+
+						case 0x06:
+							/* Newline. */
+							w->cursor_x = w->reset_x;
+							w->cursor_y += v->font->size + 4;
+							continue;
+							
+						case 0x07:
+						case 0x08:
+							if (pos >= n) goto malformed;
+
+							animation_enable(&v->animation,
+											 &g->surface[0],
+											 p[pos++],
+											 cmd == 0x07);
+							continue;
+							
+						case 0x09:
+						case 0x0A: {
+							char number[272];
+
+							if (n - pos < 3) goto malformed;
+
+							unsigned index = p[pos++];
+							unsigned width = p[pos++];
+							unsigned padding = p[pos++];
+
+							int value;
+
+							if (cmd == 0x09){
+								value = (int8_t)v->byte_variables[index];
+							}else{
+								value = (int16_t)v->variables[index];
+							}
+
+							int length = snprintf(
+								number, sizeof number,
+								padding ? "%0*d" : "%*d",
+								(int)width, value);
+
+							for (int j = 0; j < length; j++) {
+								w->cursor_x += font_draw(
+									v->font, canvas,
+									w->cursor_x, w->cursor_y,
+									&number[j], 1,
+									w->foreground);
+							}
+
+							continue;
+						}
+
+						case 0x0c:
+							/* Insert low byte of word variable. */
+							if (pos >= n) goto malformed;
+
+							ch = (char)(v->variables[p[pos++]] & 0xff);
+							break;
+
+						case 0x0d:
+							/* Reset horizontal cursor. */
+							w->reset_x = w->text_left;
+							w->cursor_x = w->text_left;
+							continue;
+
+						case 0xff:
+							/* Enter ordinary text mode. */
+							text_mode = 1;
+							continue;
+
+						default:
+							if (cmd < 0x10) goto unsupported;
+
+							ch = (char)cmd;
+							break;
+					}
+				}
+
+				if (ch == '\0') continue;
+
+				/* Basic character wrapping. */
+				if (w->cursor_x + (int)v->font->size >
+					w->text_right) {
+					w->cursor_x = w->reset_x;
+					w->cursor_y += v->font->size + 4;
+				}
+
+				advance = font_draw(
+					v->font,
+					canvas,
+					w->cursor_x,
+					w->cursor_y,
+					&ch,
+					1,
+					w->foreground
+				);
+
+				if (advance < 0) goto failed;
+
+				w->cursor_x += advance;
+			}
+
+			if (!terminated) goto malformed;
+
+			/* Accept trailing NUL padding. */
+			while (pos < n && p[pos] == 0){
+				pos++;
+			}
+
+			if (pos != n) goto unsupported;
+
+			break;
+		}
+		
+		case 0x71: {
+			uint16_t x, y;
+			size_t pos = 4;
+			int cursor_x;
+			uint8_t color;
+
+			if (n < 5) goto malformed;
+
+			if (!v->font) goto failed;
+
+			x = be(p);
+			y = be(p + 2);
+
+			if (vm_resolve_extended(v, &x) != 0 ||
+				vm_resolve_extended(v, &y) != 0) goto malformed;
+
+			cursor_x = x;
+			color = v->text_foreground;
+
+			while (pos < n) {
+				uint8_t cmd = p[pos++];
+				char ch;
+				int advance;
+
+				switch (cmd) {
+					case 0x00:
+						/* End text stream. */
+						goto text_done;
+
+					case 0x01:
+						/* Set foreground color. */
+						if (pos >= n) goto malformed;
+
+						color = p[pos++];
+						v->text_foreground = color;
+
+						for (unsigned j = 0;
+							 j < TL_TEXT_WINDOWS; j++)
+							v->windows[j].foreground = color;
+
+						continue;
+
+					case 0x0c:
+						/* Insert low byte of word variable. */
+						if (pos >= n) goto malformed;
+
+						ch = (char)(v->variables[p[pos++]] & 0xff);
+						break;
+						
+					case 0xff:
+						/* Enter ordinary text-rendering mode. */
+						continue;
+
+					default:
+						if (cmd < 0x10) goto unsupported;
+
+						ch = (char)cmd;
+						break;
+				}
+
+				if (ch == '\0') continue;
+
+				advance = font_draw(
+					v->font,
+					&v->graphics->surface[0],
+					cursor_x,
+					y,
+					&ch,
+					1,
+					color
+				);
+
+				if (advance < 0) goto failed;
+
+				cursor_x += advance;
+			}
+
+		text_done:
+			break;
+		}
+		
+		case 0x72:
+			if (n != 1) goto malformed;
+
+			v->windows[v->current_window].immediate_text = p[0];
+			break;
+		
+		case 0x73:
+			if (n != 1) goto malformed;
+
+			v->font_flags = p[0];
+			break;
+
+		case 0x75: {
+			uint8_t background;
+
+			if (n != 3) goto malformed;
+
+			background = p[0] ? p[0] : 247;
+
+			v->text_foreground = p[1];
+
+			for (int j=0; j<TL_TEXT_WINDOWS; j++){
+				v->windows[j].background = background;
+				v->windows[j].fill_override = p[2];
+			}
+
+			break;
+		}
+		
+		case 0x82: {
+			if (n != 9 || p[8] >= TL_TEXT_WINDOWS) goto malformed;
+
+			tl_window_style *window = &v->windows[p[8]];
+
+			window->x = be(p);
+			window->y = be(p + 2);
+			window->width = be(p + 4);
+			window->height = (be(p + 6) / 20) * 20;
+
+			window->text_left = window->x + 16;
+			window->text_top = window->y + 10;
+
+			window->text_right = window->x + window->width - 16;
+			window->text_bottom = window->y + window->height - 10;
+
+			window->cursor_x = window->text_left;
+			window->cursor_y = window->text_top;
+			window->reset_x = window->text_left;
+
+			v->current_window = p[8];
+
+			printf("Configured window %u: %dx%d at (%d,%d)\n",
+				   v->current_window,
+				   window->width, window->height,
+				   window->x, window->y);
+
+			break;
+		}
+		
+		case 0x83:
+		case 0x89:
+			if (n != 2) goto malformed;
+
+			v->wait_start = now;
+			v->wait_duration = (uint32_t)be(p) * 18u;
+			v->wait_blocking = (i->opcode == 0x83);
+
+			break;
+			
+		case 0x16:
+		case 0x84:
+		case 0x87: {
+			const uint8_t *z = memchr(p, 0, n);
+			char name[13];
+			size_t len, sz;
+			uint8_t *data;
+			mrs_image im = {0};
+
+			if (!z) goto malformed;
+
+			len = (size_t)(z - p);
+
+			if (!len || len > 8) goto malformed;
+
+			memcpy(name, p, len);
+			memcpy(name + len, ".MRS", 5);
+
+			if (archive_read(v->images, name, &data, &sz)
+					!= ARCHIVE_OK) {
+				v->error = "Window skin not found";
+				goto failed;
+			}
+
+			mrs_result rc = mrs_decode(data, sz, &im);
+			free(data);
+
+			if (rc != MRS_OK) {
+				v->error = "Window skin decode failed";
+				goto failed;
+			}
+
+			for (unsigned y = 0; y < im.height; y++) {
+				for (unsigned x = 0; x < im.width; x++) {
+					uint8_t *pixel =
+						&im.pixels[y * im.width + x];
+
+					if (x < im.width / 2) {
+						if (*pixel == 15)
+							*pixel = 255;
+					} else {
+						if (*pixel != 0)
+							*pixel = 255;
+					}
+				}
+			}
+
+			mrs_image *target;
+
+			if (i->opcode == 0x87) {
+				if (im.width != 32 || im.height != 32) {
+					mrs_free(&im);
+					v->error = "Invalid click marker dimensions";
+					goto failed;
+				}
+
+				target = &v->click_marker;
+			} else if (i->opcode == 0x16) {
+				target = &v->auxiliary_skin;
+			} else {
+				target = &v->window_skin[v->window_skin_slot];
+			}
+
+			mrs_free(target);
+			*target = im;
+
+			printf("Loaded %s: %s (%ux%u)\n",
+				   i->opcode == 0x87 ? "click marker" :
+				   i->opcode == 0x16 ? "auxiliary skin" :
+									   "window skin",
+				   name, im.width, im.height);
+
+			break;
+		}
+		
+		case 0x85: {
+			if (n != 2 || p[1] >= TL_TEXT_WINDOWS) goto malformed;
+
+			tl_window_style *window = &v->windows[p[1]];
+
+			if (window->visible) {
+				if (window->state != 3 && window->state != 4) goto unsupported;
+
+				window->visible = 0;
+				window->state = 0;
+			}
+
+			window->enabled = (p[0] == 0);
+
+			break;
+		}
+		
+		case 0x86: {
+			if (n != 6 || p[5] >= TL_TEXT_WINDOWS) goto malformed;
+
+			tl_window_style *window = &v->windows[p[5]];
+
+			window->marker_x = be(p);
+			window->marker_y = be(p + 2);
+			window->marker_parameter = p[4];
+
+			printf("Configured window %u marker: (%d,%d), parameter=%d\n",
+				   (unsigned)p[5],
+				   window->marker_x,
+				   window->marker_y,
+				   window->marker_parameter);
+
+			break;
+		}
+		
+		case 0x8a:
+			if (n != 0) goto malformed;
+
+			v->wait_blocking = (v->wait_duration != 0);
+			break;
+		
+		case 0x91: {
+			size_t offset;
+
+			if (n != 0) goto malformed;
+
+			if (!v->return_depth){
+				v->error = "Return stack underflow";
+				goto failed;
+			}
+
+			offset = v->return_stack[v->return_depth - 1];
+
+			if (dat_seek(&v->script, offset) != DAT_OK){
+				v->error = "Invalid return address";
+				goto failed;
+			}
+
+			v->return_depth--;
+
+			break;
+		}
+		
+		case 0x92: {
+			char name[9];
+
+			if (n != 0) goto malformed;
+
+			memcpy(name, v->primary_script, sizeof name);
+
+			int previous_context = v->script_context;
+			v->script_context = 0;
+
+			if (vm_change_script(v, name) != 0) {
+				v->script_context = previous_context;
+				v->error = "Unable to restore primary script";
+				goto failed;
+			}
+
+			if (dat_seek(&v->script, v->continuation_pc) != DAT_OK) {
+				v->error = "Invalid script continuation";
+				goto failed;
+			}
+
+			v->return_depth = 0;
+
+			break;
+		}
+	
+		case 0x94: {
+			if (n < 3) goto malformed;
+
+			unsigned type = p[0];
+			unsigned index = p[1];
+			unsigned maximum = p[2];
+
+			unsigned value = rand() % (maximum + 1u);
+
+			if (type == 0)
+				v->byte_variables[index] = (uint8_t)value;
+			else
+				v->variables[index] = (uint16_t)value;
+
+			break;
+		}
+		
+		case 0x95: {
+			if (n != 6) goto malformed;
+
+			unsigned type = p[0];
+			unsigned start = be(p + 1);
+			unsigned count = be(p + 3);
+			unsigned value = p[5];
+
+			switch (type) {
+				case 0:
+				case 1: {
+					uint8_t *flags =
+						type == 0 ? v->flags : v->flags2;
+
+					if (start + count > 2048) goto malformed;
+
+					for (unsigned j = start; j < start + count; j++) {
+						uint8_t mask = (uint8_t)(1u << (j & 7));
+
+						if (value){
+							flags[j >> 3] |= mask;
+						}else{
+							flags[j >> 3] &= (uint8_t)~mask;
+						}
+					}
+
+					break;
+				}
+
+				case 2:
+					if (start + count > 256) goto malformed;
+
+					memset(v->byte_variables + start, value, count);
+					break;
+
+				case 3:
+					if (start + count > 256) goto malformed;
+
+					for (unsigned j = start; j < start + count; j++){
+						v->variables[j] = (uint16_t)value;
+					}
+
+					break;
+
+				default:
+					break;
+			}
+
+			break;
+		}
+	
+		case 0x98:{
+			unsigned dest, op;
+			size_t pos = 2;
+			uint32_t sum = 0, term = 0;
+			uint16_t value;
+
+			if(n < 3) goto malformed;
+
+			dest = be(p) & 0x7fff;
+
+			if(dest >= 256) goto unsupported;
+
+			while(pos < n){
+				op = p[pos++];
+
+				if(op == 4){
+					if(pos != n) goto malformed;
+
+					v->variables[dest] = (uint16_t)(sum + term);
+					break;
+				}
+
+				if(n-pos < 3) goto malformed;
+
+				value = be(p+pos);
+				pos += 2;
+
+				if(op == 8){
+					op = 0;
+				}else if(vm_resolve_extended(v,&value)){
+					v->error = "invalid arithmetic operand";
+					goto failed;
+				}
+
+				if(p[pos] & 2){
+					switch(op){
+						case 0: term = value; break;
+						case 1: term = 0u-value; break;
+						case 2: term *= value; break;
+						case 3:
+							if(!value) goto malformed;
+							term = (uint32_t)((int16_t)term / (int16_t)value);
+							break;
+						default: goto unsupported;
+					}
+				}else{
+					switch(op){
+						case 0: sum += value; break;
+						case 1: sum -= value; break;
+						case 2:
+							sum += term*value;
+							term = 0;
+							break;
+						case 3:
+							if(!value) goto malformed;
+							sum += (uint32_t)((int16_t)term / (int16_t)value);
+							term = 0;
+							break;
+						default: goto unsupported;
+					}
+				}
+			}
+
+			if(pos != n || p[n-1] != 4) goto malformed;
+			break;
+		}
+		
+		case 0x99: {
+			size_t pos = 0;
+
+			for (;;) {
+				uint16_t lhs, rhs;
+				uint8_t op, action;
+				int condition;
+				size_t target;
+
+				if (n - pos < 5) goto malformed;
+
+				lhs = be(p + pos);
+				op = p[pos + 2];
+				rhs = be(p + pos + 3);
+				pos += 5;
+
+				if (vm_resolve_extended(v, &lhs) != 0 ||
+					vm_resolve_extended(v, &rhs) != 0) goto malformed;
+
+				switch (op) {
+				case 0:
+					condition = lhs == rhs;
+					break;
+
+				case 1:
+					condition = (int16_t)lhs < (int16_t)rhs;
+					break;
+
+				case 2:
+					condition = (int16_t)lhs <= (int16_t)rhs;
+					break;
+
+				case 3:
+					condition = (int16_t)lhs > (int16_t)rhs;
+					break;
+
+				case 4:
+					condition = (int16_t)lhs >= (int16_t)rhs;
+					break;
+
+				case 5:
+					condition = lhs != rhs;
+					break;
+
+				default:
+					condition = 0;
+					break;
+				}
+
+				if (!condition) break;
+
+				if (pos >= n) goto malformed;
+
+				action = p[pos++];
+
+				if (action == 0xff) break;
+
+				if (action == 0x00) {
+					if (n - pos < 2) goto malformed;
+
+					if (dat_label(&v->script, be(p + pos),
+								  &target) != DAT_OK) goto malformed;
+
+					if (dat_seek(&v->script, target) != DAT_OK) goto malformed;
+
+					break;
+				}
+
+				if (action == 0x01) {
+					uint8_t index;
+					uint16_t value;
+
+					if (n - pos < 3) goto malformed;
+
+					index = p[pos++];
+					value = be(p + pos);
+
+					if (vm_resolve_extended(v, &value) != 0) goto malformed;
+
+					v->variables[index] = value;
+					break;
+				}
+
+				/* Otherwise, evaluate another comparison. */
+			}
+
+			break;
+		}
+	
+		case 0x9D:
+			if (n != 2)
+				goto malformed;
+
+			if (p[1]) {
+				if (graphics_allocate_extra(v->graphics, p[0]) != 0) {
+					v->error = "Additional surface allocation failed";
+					goto failed;
+				}
+
+				printf("Allocated %u additional graphics surfaces\n", (unsigned)p[0]);
+			} else {
+				graphics_release_extra(v->graphics);
+			}
+
+			break;
+			
+		case 0xa6:
+			if (n != 4) goto malformed;
+
+			v->window_skin_slot = 0;
+
+			v->input_left_label = be(p);
+			v->input_right_label = be(p + 2);
+			v->input_waiting = 1;
+
+			break;
+			
+		case 0xa7: {
+			if (n != 10) goto malformed;
+
+			v->window_skin_slot = 0;
+
+			int left   = be(p);
+			int top    = be(p + 2);
+			int right  = be(p + 4);
+			int bottom = be(p + 6);
+
+			uint16_t label = be(p + 8);
+
+			left -= v->mouse_offset_x;
+			top  -= v->mouse_offset_y;
+
+			if (left < 0) left = 0;
+			if (top < 0) top = 0;
+
+			if (v->mouse_x > left &&
+				v->mouse_x < right &&
+				v->mouse_y > top &&
+				v->mouse_y < bottom) {
+
+				size_t offset;
+
+				if (dat_label(&v->script, label,
+							  &offset) != DAT_OK) goto failed;
+
+				if (dat_seek(&v->script, offset) != DAT_OK) goto failed;
+			}
+
+			break;
+		}
+				
+		case 0xad: {
+			uint16_t label;
+			uint16_t selected;
+			size_t target;
+
+			if (n != 7) goto malformed;
+
+			v->window_skin_slot = 0;
+
+			v->menu_left_label = be(p);
+			v->menu_right_label = be(p + 2);
+
+fprintf(stderr,
+    "AD: mode=%u active=%d mouse=(%d,%d) "
+    "left=%04x right=%04x count=%u\n",
+    v->auxiliary_mode,
+    v->menu_active,
+    v->mouse_x,
+    v->mouse_y,
+    v->menu_left_label,
+    v->menu_right_label,
+    p[6]);
+			if (v->auxiliary_mode & 4) {
+				/* Persistent interactive menu. */
+
+				if (vm_menu_load(v, be(p + 4), p[6]) != 0) goto malformed;
+
+				v->menu_active = 1;
+				fprintf(stderr, "AD: entering persistent menu\n");
+
+				vm_mouse_motion(v, v->mouse_x, v->mouse_y);
+
+				break;
+			}
+
+			/* Nonblocking input polling. */
+
+			if (v->mouse_x < 0 || v->mouse_x >= TL_WIDTH ||
+				v->mouse_y < 0 || v->mouse_y >= TL_HEIGHT) break;
+
+			if (v->mouse_left_down) {
+				label = v->menu_left_label;
+
+			} else if (v->mouse_right_down) {
+				label = v->menu_right_label;
+
+			} else {
+				if (p[6] == 0) break;
+
+				if (vm_menu_load(v, be(p + 4), p[6]) != 0) goto malformed;
+
+				selected = vm_menu_hit_test(
+					v, v->mouse_x, v->mouse_y);
+
+				if (selected == 0xffff) break;
+
+				label = v->menu_entries[selected].destination_label;
+			}
+
+			if (dat_label(&v->script, label, &target) != DAT_OK) goto malformed;
+
+			if (dat_seek(&v->script, target) != DAT_OK) goto malformed;
+
+			break;
+		}
+				
+		case 0xae: {
+			tl_menu_entry entry;
+			size_t target;
+			int left, top;
+
+			if (n != 13) goto malformed;
+
+			v->window_skin_slot = 0;
+
+			vm_menu_parse(&entry, p);
+
+			left = entry.left - v->mouse_offset_x;
+			top = entry.top - v->mouse_offset_y;
+
+			if (left < 0) left = 0;
+
+			if (top < 0) top = 0;
+
+			if (v->mouse_x > left &&
+				v->mouse_x < entry.right &&
+				v->mouse_y > top &&
+				v->mouse_y < entry.bottom &&
+				vm_menu_enabled(v, &entry)) {
+
+				if (dat_label(&v->script,
+							  entry.destination_label,
+							  &target) != DAT_OK) goto malformed;
+
+				if (dat_seek(&v->script, target) != DAT_OK) goto malformed;
+			}
+
+			break;
+		}
+			
+		case 0xff:
+			if (n != 0) goto malformed;
+			return VM_END;
+	
+		default: goto unsupported;
+ }
+ return VM_OK;
+ unsupported:v->script.pc=i->offset;return VM_UNSUPPORTED;
+ malformed:v->error="unexpected payload length or format";
+ failed:v->script.pc=i->offset;if(!v->error)v->error="graphics operation failed";return VM_ERROR;
+}

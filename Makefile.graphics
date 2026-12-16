@@ -1,0 +1,7 @@
+CC ?= cc
+CFLAGS ?= -std=c99 -O2 -Wall -Wextra -Wpedantic
+.PHONY: test
+graphics_test: graphics_test.c graphics.c canvas.c graphics.h canvas.h mrs.h
+	$(CC) $(CFLAGS) graphics_test.c graphics.c canvas.c -o $@
+test: graphics_test
+	./graphics_test

@@ -1,0 +1,147 @@
+#ifndef TL_VM_H
+#define TL_VM_H
+#include "dat.h"
+#include "graphics.h"
+#include "archive.h"
+#include "animation.h"
+#include "text_table.h"
+#include "font.h"
+#include "audio.h"
+
+#define TL_SCRIPT_CAPACITY 65536
+
+typedef enum { VM_OK, VM_END, VM_UNSUPPORTED, VM_ERROR, VM_WAIT } vm_result;
+
+typedef struct {
+    uint8_t flags[256];
+    uint8_t flags2[256];
+    uint16_t variables[256];
+    uint8_t byte_variables[256];
+    int valid;
+} tl_save;
+
+#define TL_TEXT_WINDOWS 5
+#define TL_RETURN_STACK_CAPACITY 1024
+#define TL_SETTINGS_COUNT 16
+
+typedef struct {
+    uint8_t background;
+    uint8_t foreground;
+    uint8_t fill_override;
+    uint8_t immediate_text;
+
+    int enabled;
+    int visible;
+    int state;
+
+    int x, y;
+    int width, height;
+
+    int text_left, text_top;
+    int text_right, text_bottom;
+
+    int cursor_x, cursor_y;
+    int reset_x;
+    
+    int marker_x, marker_y;
+	int marker_parameter;
+} tl_window_style;
+
+typedef struct {
+    int left;
+    int top;
+    int right;
+    int bottom;
+
+    uint16_t destination_label;
+    uint8_t condition_type;
+    uint16_t condition_index;
+} tl_menu_entry;
+
+typedef struct {
+	tl_dat script; 
+	tl_graphics *graphics; 
+	archive *images; 
+	tl_instruction last; 
+	const char *error;
+	const char *end_path;
+	
+	uint8_t endings[256];
+	uint16_t variables[256];
+	uint8_t flags[256];
+	uint8_t flags2[256];
+	tl_save saves[256];
+	uint8_t byte_variables[256];
+	
+	archive *scripts;
+	tl_text_table names;
+	
+	uint8_t text_foreground;
+	uint8_t font_flags;
+	
+	tl_window_style windows[TL_TEXT_WINDOWS];
+	size_t return_stack[TL_RETURN_STACK_CAPACITY];
+	size_t return_depth;
+	int midi_playing;
+	uint8_t settings[TL_SETTINGS_COUNT];
+	
+	uint32_t wait_start;
+	uint32_t wait_duration;
+	int wait_blocking;
+	
+	unsigned current_window;
+	
+	mrs_image window_skin[2];
+	unsigned window_skin_slot;
+	mrs_image auxiliary_skin;
+	mrs_image click_marker;
+	
+	uint8_t script_buffer[TL_SCRIPT_CAPACITY];
+
+	char primary_script[9];
+	char secondary_script[9];
+
+	int script_context;
+	size_t continuation_pc;
+	
+	int input_waiting;
+	uint16_t input_left_label;
+	uint16_t input_right_label;
+
+	int mouse_x;
+	int mouse_y;
+	int mouse_offset_x;
+	int mouse_offset_y;
+	
+	uint8_t auxiliary_mode;
+	int auxiliary_enabled;
+	
+	tl_menu_entry menu_entries[256];
+
+	unsigned menu_count;
+	uint16_t menu_selected;
+	uint16_t menu_pressed;
+
+	int menu_active;
+	int menu_mouse_down;
+	
+	int mouse_left_down;
+	int mouse_right_down;
+
+	uint16_t menu_left_label;
+	uint16_t menu_right_label;
+	
+	tl_font *font;
+	
+	tl_animation animation;
+	
+	tl_audio *audio;
+} tl_vm;
+
+int vm_mouse_release(tl_vm *v, int button, int x, int y);
+void vm_mouse_motion(tl_vm *v, int x, int y);
+void vm_mouse_down(tl_vm *v, int button, int x, int y);
+int vm_open(tl_vm *v,const uint8_t *data,size_t size,tl_graphics *g,archive *images);
+void vm_close(tl_vm *v);
+vm_result vm_step(tl_vm *v,uint32_t now);
+#endif

@@ -1,0 +1,22 @@
+CC ?= cc
+CFLAGS ?= -std=c99 -O2 -Wall -Wextra -pedantic
+
+SDL_CFLAGS := $(shell pkg-config --cflags sdl2)
+SDL_LIBS := $(shell pkg-config --libs sdl2)
+
+FT_CFLAGS := $(shell pkg-config --cflags freetype2)
+FT_LIBS := $(shell pkg-config --libs freetype2)
+
+SOURCES = vm.c dat.c graphics.c canvas.c archive.c \
+          mrs.c text_table.c font.c animation.c audio.c
+
+.PHONY: all clean
+
+all: vm_run
+
+vm_run: vm_run.c $(SOURCES) renderer.c
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) $(FT_CFLAGS) -o $@ $^ $(SDL_LIBS) $(FT_LIBS)
+
+
+clean:
+	rm -f vm_run vm_test

@@ -1,0 +1,31 @@
+# Compiled objects
+*.o
+
+# Compiled executables
+/archive_test
+/canvas_test
+/compositor_test
+/dat_dump
+/dat_test
+/font_test
+/graphics_test
+/mrs_test
+/renderer_test
+/text_table_test
+/vm_test
+/vm_run
+
+# Original game resources
+/truelove/
+/font.ttf
+
+# Extracted resources
+*.mrs
+*.ppm
+/name_test.dat
+/title_dump.txt
+
+# Debug logs
+*.log
+
+/build/

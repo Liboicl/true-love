@@ -1,0 +1,7 @@
+CC ?= cc
+CFLAGS ?= -std=c99 -O2 -Wall -Wextra -Wpedantic
+all: dat_dump dat_test
+dat_dump: dat.c dat.h dat_dump.c
+	$(CC) $(CFLAGS) dat.c dat_dump.c -o $@
+dat_test: dat.c dat.h dat_test.c
+	$(CC) $(CFLAGS) dat.c dat_test.c -o $@
