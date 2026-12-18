@@ -505,6 +505,15 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 				break;
 		}
 		
+		case 0x1a:
+			if (n != 3) goto malformed;
+
+			v->auxiliary_return_mode = p[0];
+			v->auxiliary_result_word = p[1];
+			v->auxiliary_result_byte = p[2];
+
+			break;
+		
 		case 0x1b: {
 			char buffer[256];
 			unsigned index, count, start;
@@ -1014,6 +1023,55 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 				break;
 			}
 			
+		case 0x42: {
+			const uint8_t *table;
+			size_t pos = 0;
+			int matched = 1;
+
+			if (n != 3 || p[0] >= 64) goto malformed;
+
+			table = v->condition_tables[p[0]];
+
+			while (pos < 64 && table[pos] != 0xff) {
+				unsigned index;
+				unsigned count;
+
+				if (64 - pos < 2) goto malformed;
+
+				index = table[pos++];
+				count = table[pos++];
+
+				if (count > 64 - pos ||
+					index + count > 256) goto malformed;
+
+				for (unsigned j = 0; j < count; j++) {
+					uint8_t mask = table[pos + j];
+
+					if ((v->flags2[index + j] & mask) != mask) {
+						matched = 0;
+						break;
+					}
+				}
+
+				if (!matched) break;
+
+				pos += count;
+			}
+
+			if (matched) {
+				size_t target;
+
+				if (pos >= 64) goto malformed;
+
+				if (dat_label(&v->script, be(p + 1),
+							  &target) != DAT_OK) goto failed;
+
+				if (dat_seek(&v->script, target) != DAT_OK) goto failed;
+			}
+
+			break;
+		}
+			
 		case 0x43: {
 			if (n != 5) goto malformed;
 
@@ -1123,6 +1181,39 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 			v->flags[p[0]] &= (uint8_t)~p[1];
 		}
 		break;
+		
+		case 0x4a: {
+			size_t pos = 1;
+			unsigned table;
+
+			if (n < 2 || n > 65) goto malformed;
+
+			table = p[0];
+
+			if (table >= 64) goto malformed;
+
+			while (pos < n && p[pos] != 0xff) {
+				unsigned index;
+				unsigned count;
+
+				if (n - pos < 2) goto malformed;
+
+				index = p[pos++];
+				count = p[pos++];
+
+				if (count > n - pos ||
+					index + count > 256)
+					goto malformed;
+
+				pos += count;
+			}
+
+			if (pos >= n || pos + 1 != n) goto malformed;
+
+			memcpy(v->condition_tables[table], p + 1, n - 1);
+
+			break;
+		}
 		
 	case 0x4B:
 		if (n != 2) goto malformed;
@@ -2217,6 +2308,21 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 			}
 
 			break;
+			
+		case 0xaa: {
+			uint16_t bounds[4];
+
+			if (n != 8) goto malformed;
+
+			for (unsigned j = 0; j < 4; j++) {
+				bounds[j] = be(p + j * 2);
+				vm_resolve(v, &bounds[j]);
+			}
+
+			memcpy(v->input_bounds, bounds, sizeof(bounds));
+
+			break;
+		}
 			
 		case 0xa6:
 			if (n != 4) goto malformed;

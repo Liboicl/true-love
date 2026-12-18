@@ -107,6 +107,12 @@ typedef struct {
 	uint8_t auxiliary_mode;
 	uint8_t auxiliary_foreground;
 	int auxiliary_enabled;
+
+	uint8_t auxiliary_return_mode;
+	uint8_t auxiliary_result_word;
+	uint8_t auxiliary_result_byte;
+
+	uint16_t input_bounds[4];
 	
 	tl_menu_entry menu_entries[256];
 
@@ -131,6 +137,8 @@ typedef struct {
 
 	size_t primary_checkpoint;
 	size_t secondary_checkpoint;
+	
+	uint8_t condition_tables[64][64];
 } tl_vm;
 
 int vm_mouse_release(tl_vm *v, int button, int x, int y);
