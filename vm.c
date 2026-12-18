@@ -806,17 +806,20 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 
 			switch (p[0]) {
 				case 0x00:
-				case 0x02:
-					if (n != 16)
-						goto malformed;
+				case 0x02: {
+					int key = -1;
+
+					if (n != 16) goto malformed;
+
+					if (p[0] == 0x02) key = p[1] == 0 ? 247 : p[1];
 
 					if (graphics_blit(
 							g, p[2], p[11],
 							sx, sy, w, h,
-							dx, dy, -1))
-						goto failed;
+							dx, dy, key)) goto failed;
 
 					break;
+				}
 					
 				case 0x16:
 				case 0x17: {
