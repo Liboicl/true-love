@@ -1443,17 +1443,44 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 
 			break;
 	
-		case 0x70: {
+		case 0x70:
+		case 0x71: {
 			size_t pos = 0;
 			int terminated = 0;
 			int text_mode = 0;
+			int positioned = (i->opcode == 0x71);
+			int positioned_x = 0;
+			int positioned_y = 0;
 
 			if (!v->font) goto failed;
 
 			if (v->current_window >= TL_TEXT_WINDOWS) goto malformed;
 
 			tl_window_style *w = &v->windows[v->current_window];
-			tl_canvas *canvas = &v->graphics->surface[0];
+			tl_canvas *canvas = &g->surface[0];
+
+			if (positioned) {
+				uint16_t x, y;
+
+				if (n < 5) goto malformed;
+
+				x = be(p);
+				y = be(p + 2);
+
+				if (vm_resolve_extended(v, &x) != 0 ||
+					vm_resolve_extended(v, &y) != 0) goto malformed;
+
+				positioned_x = x;
+				positioned_y = (int)y - 2;
+
+				pos = 4;
+			}
+
+			int *cursor_x = positioned
+				? &positioned_x : &w->cursor_x;
+
+			int *cursor_y = positioned
+				? &positioned_y : &w->cursor_y;
 
 			while (pos < n && !terminated) {
 				uint8_t cmd = p[pos++];
@@ -1468,24 +1495,28 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 						continue;
 					}
 
-					if (cmd == ' ') {
-						w->cursor_x += v->font->size / 2;
-						continue;
+					if (positioned) {
+						ch = (char)cmd;
+					} else {
+						if (cmd == ' ') {
+							*cursor_x += v->font->size / 2;
+							continue;
+						}
+
+						/* Collect a word, stopping after a hyphen. */
+						size_t start = pos - 1;
+
+						while (pos < n &&
+							   pos - start < 255 &&
+							   p[pos] != 0 &&
+							   p[pos] != ' ' &&
+							   p[pos - 1] != '-') {
+							pos++;
+						}
+
+						word = (const char *)(p + start);
+						word_length = pos - start;
 					}
-
-					/* Collect a word, stopping after a hyphen. */
-					size_t start = pos - 1;
-
-					while (pos < n &&
-						   pos - start < 255 &&
-						   p[pos] != 0 &&
-						   p[pos] != ' ' &&
-						   p[pos - 1] != '-') {
-						pos++;
-					}
-
-					word = (const char *)(p + start);
-					word_length = pos - start;
 				} else {
 					switch (cmd) {
 						case 0x00:
@@ -1493,12 +1524,15 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 							continue;
 
 						case 0x01: {
+							/* Set foreground color for all windows. */
 							if (pos >= n) goto malformed;
 
 							uint8_t color = p[pos++];
 
-							for (unsigned j = 0; j < TL_TEXT_WINDOWS; j++)
+							for (unsigned j = 0;
+								 j < TL_TEXT_WINDOWS; j++) {
 								v->windows[j].foreground = color;
+							}
 
 							continue;
 						}
@@ -1511,20 +1545,23 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 							if (w->fill_override || w->visible) {
 								for (int y = w->text_top;
 									 y < w->text_bottom; y++) {
-									if (y < 0 || y >= TL_HEIGHT) continue;
+									if (y < 0 || y >= TL_HEIGHT)
+										continue;
 
 									for (int x = w->text_left;
 										 x < w->text_right; x++) {
-										if (x < 0 || x >= TL_WIDTH) continue;
+										if (x < 0 || x >= TL_WIDTH)
+											continue;
 
-										canvas->pixels[y * TL_WIDTH + x] =
-											w->background;
+										canvas->pixels[
+											y * TL_WIDTH + x
+										] = w->background;
 									}
 								}
 							}
 
 							continue;
-							
+
 						case 0x04: {
 							/* Display speaker name from text table. */
 							if (pos >= n) goto malformed;
@@ -1537,42 +1574,54 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 
 							size_t len = 0;
 
-							while (len < v->names.stride && name[len] != '\0'){
+							while (len < v->names.stride &&
+								   name[len] != '\0') {
 								len++;
 							}
 
 							int cell_width = v->font->size / 2;
-							int field_width = v->names.stride * cell_width;
+							int field_width =
+								v->names.stride * cell_width;
+
 							int x = w->text_left + 1;
 							int y = w->cursor_y + 2;
 
 							if (len > 0 && name[len - 1] == ':') {
-								/* Center the name, keeping the colon at the end. */
+								/* Center name, keeping colon at end. */
 								int name_width = font_measure(
 									v->font, name, len - 1
 								);
 
 								if (name_width < 0) goto failed;
 
-								int available = field_width - cell_width;
-								int offset = (available - name_width) / 2;
+								int available =
+									field_width - cell_width;
+
+								int offset =
+									(available - name_width) / 2;
 
 								if (offset < 0) offset = 0;
 
-								if (font_draw(v->font, canvas,
-											  x + offset, y,
-											  name, len - 1,
-											  w->foreground) < 0) goto failed;
+								if (font_draw(
+										v->font, canvas,
+										x + offset, y,
+										name, len - 1,
+										w->foreground
+									) < 0) goto failed;
 
-								if (font_draw(v->font, canvas,
-											  x + available, y,
-											  ":", 1,
-											  w->foreground) < 0) goto failed;
+								if (font_draw(
+										v->font, canvas,
+										x + available, y,
+										":", 1,
+										w->foreground
+									) < 0) goto failed;
 							} else {
-								if (font_draw(v->font, canvas,
-											  x, y,
-											  name, len,
-											  w->foreground) < 0) goto failed;
+								if (font_draw(
+										v->font, canvas,
+										x, y,
+										name, len,
+										w->foreground
+									) < 0) goto failed;
 							}
 
 							w->cursor_x = x + field_width;
@@ -1586,19 +1635,24 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 							w->cursor_x = w->reset_x;
 							w->cursor_y += v->font->size + 4;
 							continue;
-							
+
 						case 0x07:
 						case 0x08:
+							/* Enable or disable animation object. */
 							if (pos >= n) goto malformed;
 
-							animation_enable(&v->animation,
-											 &g->surface[0],
-											 p[pos++],
-											 cmd == 0x07);
+							animation_enable(
+								&v->animation,
+								canvas,
+								p[pos++],
+								cmd == 0x07
+							);
+
 							continue;
-							
+
 						case 0x09:
-						case 0x0A: {
+						case 0x0a: {
+							/* Insert formatted numeric variable. */
 							char number[272];
 
 							if (n - pos < 3) goto malformed;
@@ -1607,25 +1661,34 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 							unsigned width = p[pos++];
 							unsigned padding = p[pos++];
 
-							int value;
-
-							if (cmd == 0x09){
-								value = (int8_t)v->byte_variables[index];
-							}else{
-								value = (int16_t)v->variables[index];
-							}
+							int value = (cmd == 0x09)
+								? (int8_t)v->byte_variables[index]
+								: (int16_t)v->variables[index];
 
 							int length = snprintf(
 								number, sizeof number,
 								padding ? "%0*d" : "%*d",
-								(int)width, value);
+								(int)width, value
+							);
+
+							if (length < 0 ||
+								(size_t)length >= sizeof number)
+								goto failed;
 
 							for (int j = 0; j < length; j++) {
-								w->cursor_x += font_draw(
-									v->font, canvas,
-									w->cursor_x, w->cursor_y,
-									&number[j], 1,
-									w->foreground);
+								advance = font_draw(
+									v->font,
+									canvas,
+									*cursor_x,
+									*cursor_y + (positioned ? 2 : 0),
+									&number[j],
+									1,
+									w->foreground
+								);
+
+								if (advance < 0) goto failed;
+
+								*cursor_x += advance;
 							}
 
 							continue;
@@ -1635,7 +1698,10 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 							/* Insert low byte of word variable. */
 							if (pos >= n) goto malformed;
 
-							ch = (char)(v->variables[p[pos++]] & 0xff);
+							ch = (char)(
+								v->variables[p[pos++]] & 0xff
+							);
+
 							break;
 
 						case 0x0d:
@@ -1657,173 +1723,66 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 					}
 				}
 
-				if (word_length == 0 || word[0] == '\0') continue;
+				if (word_length == 0 || word[0] == '\0')
+					continue;
 
-				int word_width = font_measure(
-					v->font, word, word_length
-				);
+				if (positioned) {
+					/* Positioned text does not wrap. */
+					advance = font_draw(
+						v->font,
+						canvas,
+						*cursor_x,
+						*cursor_y + 2,
+						word,
+						word_length,
+						w->foreground
+					);
 
-				if (word_width < 0) goto failed;
+					if (advance < 0) goto failed;
 
-				/* Wrap before drawing the word. */
-				if (w->cursor_x + word_width >= w->text_right) {
-					w->cursor_x = w->reset_x;
-					w->cursor_y += v->font->size + 4;
-				}
+					*cursor_x += advance;
+				} else {
+					int word_width = font_measure(
+						v->font, word, word_length
+					);
 
-				advance = font_draw(
-					v->font,
-					canvas,
-					w->cursor_x + 1,
-					w->cursor_y + 2,
-					word,
-					word_length,
-					w->foreground
-				);
+					if (word_width < 0) goto failed;
 
-				if (advance < 0) goto failed;
-
-				w->cursor_x += word_width;
-			}
-
-			if (!terminated) goto malformed;
-
-			/* Accept trailing NUL padding. */
-			while (pos < n && p[pos] == 0){
-				pos++;
-			}
-
-			if (pos != n) goto unsupported;
-
-			break;
-		}
-		
-		case 0x71: {
-			uint16_t x, y;
-			size_t pos = 4;
-			int cursor_x;
-			uint8_t color;
-			int text_mode = 0;
-
-			if (n < 5) goto malformed;
-
-			if (!v->font) goto failed;
-
-			x = be(p);
-			y = be(p + 2);
-
-			if (vm_resolve_extended(v, &x) != 0 ||
-				vm_resolve_extended(v, &y) != 0) goto malformed;
-
-			cursor_x = x;
-			if (v->current_window >= TL_TEXT_WINDOWS) goto malformed;
-
-			color = v->windows[v->current_window].foreground;
-
-			while (pos < n) {
-				uint8_t cmd = p[pos++];
-				char ch;
-				int advance;
-
-				switch (cmd) {
-					case 0x00:
-						if (text_mode) {
-							text_mode = 0;
-							continue;
-						}
-
-						goto text_done;
-
-					case 0x01:
-						/* Set foreground color. */
-						if (pos >= n) goto malformed;
-
-						color = p[pos++];
-
-						for (unsigned j = 0;
-							 j < TL_TEXT_WINDOWS; j++)
-							v->windows[j].foreground = color;
-
-						continue;
-
-					case 0x09:
-					case 0x0a: {
-						char number[272];
-
-						if (n - pos < 3) goto malformed;
-
-						unsigned index = p[pos++];
-						unsigned width = p[pos++];
-						unsigned padding = p[pos++];
-
-						int value = (cmd == 0x09)
-							? (int8_t)v->byte_variables[index]
-							: (int16_t)v->variables[index];
-
-						int length = snprintf(
-							number, sizeof number,
-							padding ? "%0*d" : "%*d",
-							(int)width, value);
-
-						if (length < 0 ||
-							(size_t)length >= sizeof number)
-							goto failed;
-
-						for (int j = 0; j < length; j++) {
-							advance = font_draw(
-								v->font,
-								&v->graphics->surface[0],
-								cursor_x, y,
-								&number[j], 1, color
-							);
-
-							if (advance < 0) goto failed;
-
-							cursor_x += advance;
-						}
-
-						continue;
+					/* Wrap before drawing the word. */
+					if (*cursor_x + word_width >= w->text_right) {
+						*cursor_x = w->reset_x;
+						*cursor_y += v->font->size + 4;
 					}
 
-					case 0x0c:
-						/* Insert low byte of word variable. */
-						if (pos >= n) goto malformed;
+					advance = font_draw(
+						v->font,
+						canvas,
+						*cursor_x + 1,
+						*cursor_y + 2,
+						word,
+						word_length,
+						w->foreground
+					);
 
-						ch = (char)(v->variables[p[pos++]] & 0xff);
-						break;
-						
-					case 0xff:
-						text_mode = 1;
-						continue;
+					if (advance < 0) goto failed;
 
-					default:
-						if (cmd < 0x10) goto unsupported;
-
-						ch = (char)cmd;
-						break;
+					*cursor_x += word_width;
 				}
-
-				if (ch == '\0') continue;
-
-				advance = font_draw(
-					v->font,
-					&v->graphics->surface[0],
-					cursor_x,
-					y,
-					&ch,
-					1,
-					color
-				);
-
-				if (advance < 0) goto failed;
-
-				cursor_x += advance;
 			}
 
-		text_done:
+			if (!positioned) {
+				if (!terminated) goto malformed;
+
+				/* Accept trailing NUL padding. */
+				while (pos < n && p[pos] == 0) {
+					pos++;
+				}
+
+				if (pos != n) goto unsupported;
+			}
+
 			break;
 		}
-		
 		case 0x72:
 			if (n != 1) goto malformed;
 
