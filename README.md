@@ -1,6 +1,6 @@
 # True Love — Native Engine Reimplementation
 
-A native reimplementation of the engine used by the Windows visual novel True Love, currently supporting Linux.
+A native reimplementation of the engine used by the Windows visual novel True Love, currently supporting Linux and Windows.
 
 The project aims to preserve compatibility with the original game resources while allowing the game to run natively on modern platforms.
 
@@ -14,7 +14,6 @@ All 66 script opcodes used by the original English and German script archives ha
 
 ## Features
 
-- Native Linux gameplay without Windows, Wine or emulation.
 - Direct compatibility with original True Love game resources.
 - English and German language support.
 - Faithful reproduction of the original graphics, fonts, animations and sound.
@@ -26,52 +25,104 @@ All 66 script opcodes used by the original English and German script archives ha
 | Platform | Status |
 |---|---|
 | Linux | Working |
-| Windows | Planned / untested |
+| [Windows](#windows-cross-compilation) | Working |
 | macOS | Untested |
-| Nintendo Switch | Planned |
 
-## Build Dependencies
+## Building
+
+Build the engine using GNU Make. By default, `make` builds the Linux release version.
+
+### Build dependencies
 
 - C99-compatible compiler
 - GNU Make
 - pkg-config
-- SDL2
-- FreeType 2
+- [SDL2](https://www.libsdl.org/)
+- [FreeType 2](https://freetype.org/)
 - Fontconfig (optional)
 
 TinySoundFont is included in the source tree.
 
-## Building
+### Platforms
 
-Build the release version:
+| Command | Target platform |
+|---|---|
+| `make` | Linux (default) |
+| `make linux` | Linux |
+| `make windows` | [Windows (x86-64)](#windows-cross-compilation) |
 
-```sh
-make
+### Windows cross-compilation
+Building for Windows from Linux requires the MinGW-w64 x86-64 toolchain, `pkg-config`, and Windows builds of SDL2 and FreeType.
+
+By default, the build system expects the Windows dependencies in `win64-deps/` at the root of the repository. These dependencies must be supplied separately:
+
+```text
+win64-deps/
+├── bin/
+│   └── SDL2.dll
+├── include/
+└── lib/
+│   └── pkgconfig/
+│       ├── sdl2.pc
+│       └── freetype2.pc
 ```
 
-Build a debug version:
+The pkg-config files must reference the correct Windows dependency paths.
+
+To build:
 
 ```sh
-make debug
+make windows
 ```
 
-Build with address and undefined behavior sanitizers:
+To use a different dependency directory:
 
 ```sh
-make sanitize
+make windows WINDOWS_DEPS=/path/to/dependencies
 ```
 
-To build without Fontconfig:
+The compiler prefix can also be overridden using `CROSS_COMPILE`.
+
+Fontconfig is disabled by default for Windows builds. `SDL2.dll` must accompany the executable at runtime.
+
+### Build configurations
+
+The build configuration can be selected using `CONFIG`.
+
+| Configuration | Description |
+|---|---|
+| `release` | Optimized build (default) |
+| `debug` | Debug build |
+| `sanitize` | Address and undefined behavior sanitizers |
+
+For example:
+
+```sh
+make CONFIG=debug
+make windows CONFIG=debug
+make CONFIG=sanitize
+```
+
+The `make debug` and `make sanitize` shorthand targets are also available.
+
+### Optional features
+
+| Option | Description | Default |
+|---|---|---|
+| `HAVE_FONTCONFIG` | Enable Fontconfig font discovery | Platform-dependent |
+| `HAVE_MIDI` | Enable MIDI playback | Enabled |
+
+Set an option to `0` to disable it or `1` to enable it, where supported by the target platform.
+
+For example:
 
 ```sh
 make HAVE_FONTCONFIG=0
-```
-
-To build without MIDI support:
-
-```sh
 make HAVE_MIDI=0
+make linux CONFIG=debug HAVE_MIDI=0
 ```
+
+### Cleaning
 
 To remove generated build files:
 
@@ -128,6 +179,8 @@ From the game directory:
 ./truelove
 ```
 
+On Windows, use `truelove.exe` instead of `./truelove` in the examples below. Place `SDL2.dll` alongside the executable.
+
 Alternatively, specify a separate resource directory:
 
 ```sh
@@ -161,7 +214,7 @@ fonts/
 
 Using the original raster fonts is recommended for accurate character spacing, line wrapping, and visual fidelity.
 
-The engine also supports alternative fonts in TTF, OTF, TTC, FON, FNT, BDF and PCF formats, subject to FreeType support.
+The engine also supports alternative fonts in TTF, OTF, TTC, FON, FNT, BDF, and PCF formats, subject to FreeType support.
 
 A generic `font.ttf` may be supplied as a fallback. When built with Fontconfig support, the engine can also attempt to locate suitable system fonts.
 
@@ -246,7 +299,7 @@ By default, both language versions use the original `SAVE` filename.
 - Port to other systems
 - Improve portability across desktop platforms
 - Establish automated regression tests
-- Package a font that matches the Windows fonts as close as possible.
+- Package a font that matches the Windows fonts as closely as possible.
 
 ## Disclaimer
 
@@ -279,11 +332,7 @@ Although substantial functionality has been verified, the project remains an alp
 
 This project is licensed under the GNU General Public License, version 2 or (at your option) any later version (GPL-2.0-or-later). See the [LICENSE](LICENSE) file for details.
 
-This project is an unofficial, independently developed reimplementation of the True Love game engine. Development was assisted by generative AI, alongside human-directed reverse engineering, debugging, and testing.
-
 The original game's assets, scripts, music, and translations are not covered by this license and remain the property of their respective copyright holders.
-
-No original game data is distributed with this project. Users must supply their own lawfully obtained game files.
 
 ### Third-party software
 

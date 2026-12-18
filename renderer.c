@@ -14,9 +14,10 @@ void renderer_close(tl_renderer *r)
 int renderer_open(tl_renderer *r)
 {
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
-    r->window = SDL_CreateWindow("True Love graphics viewer",
-        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 960, 600,
-        SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+	r->window = SDL_CreateWindow("True Love",
+		SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+		640, 400,
+		SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
     if (!r->window) return -1;
     r->device = SDL_CreateRenderer(r->window, -1,
         SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);

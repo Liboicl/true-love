@@ -2,7 +2,7 @@
 
 CC ?= cc
 
-PLATFORM ?= desktop
+PLATFORM ?= linux
 CONFIG ?= release
 
 TARGET ?= truelove
@@ -34,11 +34,15 @@ endif
 OBJECTS := $(addprefix $(BUILD_DIR)/,$(GAME_SOURCES:.c=.o))
 DEPS := $(OBJECTS:.o=.d)
 
-BINARY := $(BUILD_DIR)/$(TARGET)
+BINARY := $(BUILD_DIR)/$(TARGET)$(EXEEXT)
 
-.PHONY: all release debug sanitize clean run
+.PHONY: all release debug sanitize clean run windows linux
 
-all: $(BINARY)
+all: $(BINARY) $(addprefix $(BUILD_DIR)/,$(notdir $(RUNTIME_DLLS)))
+
+$(BUILD_DIR)/%.dll: $(WINDOWS_DEPS)/bin/%.dll
+	@mkdir -p $(dir $@)
+	cp $< $@
 
 release:
 	$(MAKE) CONFIG=release all
@@ -49,10 +53,15 @@ debug:
 sanitize:
 	$(MAKE) CONFIG=sanitize all
 
+linux:
+	$(MAKE) PLATFORM=linux all
+windows:
+	$(MAKE) PLATFORM=windows all
+
 $(BINARY): $(OBJECTS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-$(BUILD_DIR)/%.o: %.c Makefile mk/sources.mk mk/$(PLATFORM).mk
+$(BUILD_DIR)/%.o: %.c Makefile $(wildcard mk/*.mk)
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
