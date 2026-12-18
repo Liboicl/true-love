@@ -1,6 +1,7 @@
-#include "font.h"
-
 #include <string.h>
+
+#include "font.h"
+#include "path.h"
 
 #include FT_SYNTHESIS_H
 
@@ -153,34 +154,36 @@ static int font_open_local(tl_font *f,
 
     static const char *extensions[] = {
         "ttf", "otf", "ttc", "fon",
-        "fnt", "bdf", "pcf"
+        "fnt", "bdf", "pcf",
+        "TTF", "OTF", "TTC", "FON",
+        "FNT", "BDF", "PCF"
     };
 
-    char path[4096];
+    char path[TL_PATH_CAPACITY];
+    char filename[32];
 
     for (size_t i = 0;
          i < sizeof(extensions) / sizeof(extensions[0]);
          i++) {
 
         int length = snprintf(
-            path, sizeof(path),
-            "%sfonts/%s.%s",
-            f->directory,
+            filename, sizeof(filename),
+            "%s.%s",
             names[mode],
             extensions[i]
         );
 
         if (length < 0 ||
-            (size_t)length >= sizeof(path))
-            continue;
+            (size_t)length >= sizeof(filename)) continue;
+
+        if (path_join(path, sizeof(path),
+                      f->directory, filename)) continue;
 
         FT_Face loaded = NULL;
 
         if (FT_New_Face(f->library, path, 0, &loaded)) continue;
 
-
-		if (!FT_IS_SCALABLE(loaded))
-			font_inspect(f->library, path);
+        if (!FT_IS_SCALABLE(loaded)) font_inspect(f->library, path);
 
         if (font_set_size(loaded, f->size)) {
             FT_Done_Face(loaded);
@@ -286,27 +289,24 @@ int font_open_ex(tl_font *f, const char *directory,
 {
     memset(f, 0, sizeof(*f));
 
-    if (FT_Init_FreeType(&f->library))
-        return -1;
+    if (FT_Init_FreeType(&f->library)) return -1;
 
     f->size = size;
     f->native = native;
 
     int length = snprintf(
         f->directory, sizeof(f->directory),
-        "%s", directory ? directory : "."
+        "%s", directory ? directory : "fonts"
     );
 
     if (length < 0 ||
-        (size_t)length >= sizeof(f->directory))
-        goto failed;
+        (size_t)length >= sizeof(f->directory)) goto failed;
 
-    char path[4096];
+    char path[TL_PATH_CAPACITY];
 
-    length = snprintf(path, sizeof(path),
-                      "%s/font.ttf", f->directory);
+    if (path_join(path, sizeof(path),
+                  f->directory, "font.ttf") == 0) {
 
-    if (length >= 0 && (size_t)length < sizeof(path)) {
         FT_Face local = NULL;
 
         if (!FT_New_Face(f->library, path, 0, &local)) {
@@ -317,8 +317,7 @@ int font_open_ex(tl_font *f, const char *directory,
         }
     }
 
-    if (font_select(f, TL_FONT_INITIAL))
-        goto failed;
+    if (font_select(f, TL_FONT_INITIAL)) goto failed;
 
     return 0;
 

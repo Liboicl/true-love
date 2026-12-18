@@ -7,26 +7,7 @@
 #include "renderer.h"
 #include "end.h"
 #include "save.h"
-
-#define TL_PATH_CAPACITY 4096
-
-static int path_join(char *out, size_t capacity,
-                     const char *directory,
-                     const char *filename)
-{
-    size_t len = strlen(directory);
-
-    const char *separator =
-        len == 0 ||
-        directory[len - 1] == '/' ||
-        directory[len - 1] == '\\'
-        ? "" : "/";
-
-    int n = snprintf(out, capacity, "%s%s%s",
-                     directory, separator, filename);
-
-    return n < 0 || (size_t)n >= capacity ? -1 : 0;
-}
+#include "path.h"
 
 typedef struct {
     const char *data_dir;
@@ -34,6 +15,7 @@ typedef struct {
     const char *start_script;
     const char *soundfont;
     const char *save_path;
+    const char *font_dir;
 } tl_options;
 
 static void print_usage(const char *program)
@@ -43,9 +25,10 @@ static void print_usage(const char *program)
         "\n"
         "  --data-dir PATH     Game resource directory (default: .)\n"
         "  --language en|de    Game language (default: en)\n"
-        "  --script NAME       Starting script (default: TITLE.DAT)\n"
+        "  --script NAME       Starting script (default: MAIN.DAT)\n"
         "  --soundfont PATH    SoundFont file (default: soundfont.sf2)\n"
         "  --save PATH         Override save file location\n"
+		"  --font-dir PATH     Font directory (default: fonts)\n"
         "  --help              Show this help\n",
         program
     );
@@ -59,7 +42,8 @@ static int parse_options(tl_options *opt,
         .script_archive = "DATE",
         .start_script = "MAIN.DAT",
         .soundfont = "soundfont.sf2",
-        .save_path = "."
+        .save_path = NULL,
+        .font_dir = "fonts"
     };
 
     for (int i = 1; i < argc; i++) {
@@ -100,7 +84,10 @@ static int parse_options(tl_options *opt,
         } else if (!strcmp(arg, "--save")) {
             opt->save_path = value;
 
-        } else {
+        } else if (!strcmp(arg, "--font-dir")) {
+			opt->font_dir = value;
+
+		}else {
             fprintf(stderr, "Unknown option: %s\n", arg);
             return -1;
         }
@@ -193,16 +180,12 @@ int main(int argc, char **argv)
 		goto done;
 	}
 	
-	char *base_path = SDL_GetBasePath();
-
 	int font_result = font_open_ex(
 		&font,
-		base_path ? base_path : ".",
+		opt.font_dir,
 		16,
-		0 // 1 for native font matching versus classic Window 98 behavior
+		0
 	);
-
-	SDL_free(base_path);
 
 	if (font_result != 0) {
 		fprintf(stderr, "Failed to load font\n");

@@ -1,19 +1,65 @@
+.DEFAULT_GOAL := all
+
 CC ?= cc
-CFLAGS ?= -O2 -std=c99 -Wall -Wextra -Wpedantic
 
-all: mrs_test archive_test
+PLATFORM ?= desktop
+CONFIG ?= release
 
-mrs_test: mrs.o mrs_test.o
+TARGET ?= truelove
+BUILD_ROOT ?= build
+
+HAVE_FONTCONFIG ?= 1
+HAVE_MIDI ?= 1
+
+include mk/sources.mk
+include mk/$(PLATFORM).mk
+
+BUILD_DIR := $(BUILD_ROOT)/$(PLATFORM)/$(CONFIG)/fc$(HAVE_FONTCONFIG)-midi$(HAVE_MIDI)
+
+CFLAGS += -std=c99 -Wall -Wextra -Wpedantic
+
+ifeq ($(CONFIG),release)
+    CFLAGS += -O2
+else ifeq ($(CONFIG),debug)
+    CFLAGS += -O0 -g3
+else ifeq ($(CONFIG),sanitize)
+    CFLAGS += -O1 -g3
+    CFLAGS += -fsanitize=address,undefined
+    CFLAGS += -fno-omit-frame-pointer
+    LDFLAGS += -fsanitize=address,undefined
+else
+    $(error Unknown build configuration: $(CONFIG))
+endif
+
+OBJECTS := $(addprefix $(BUILD_DIR)/,$(GAME_SOURCES:.c=.o))
+DEPS := $(OBJECTS:.o=.d)
+
+BINARY := $(BUILD_DIR)/$(TARGET)
+
+.PHONY: all release debug sanitize clean run
+
+all: $(BINARY)
+
+release:
+	$(MAKE) CONFIG=release all
+
+debug:
+	$(MAKE) CONFIG=debug all
+
+sanitize:
+	$(MAKE) CONFIG=sanitize all
+
+$(BINARY): $(OBJECTS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
-mrs.o mrs_test.o: mrs.h
+$(BUILD_DIR)/%.o: %.c Makefile mk/sources.mk mk/$(PLATFORM).mk
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -MMD -MP -c $< -o $@
 
-archive_test: archive.o archive_test.o
-	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
-
-archive.o archive_test.o: archive.h
+run: $(BINARY)
+	$(BINARY) $(ARGS)
 
 clean:
-	rm -f mrs_test mrs.o mrs_test.o
+	rm -rf $(BUILD_ROOT)
 
-.PHONY: all clean
+-include $(DEPS)
