@@ -5,6 +5,107 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define TL_PATH_CAPACITY 4096
+
+static int path_join(char *out, size_t capacity,
+                     const char *directory,
+                     const char *filename)
+{
+    size_t len = strlen(directory);
+
+    const char *separator =
+        len == 0 ||
+        directory[len - 1] == '/' ||
+        directory[len - 1] == '\\'
+        ? "" : "/";
+
+    int n = snprintf(out, capacity, "%s%s%s",
+                     directory, separator, filename);
+
+    return n < 0 || (size_t)n >= capacity ? -1 : 0;
+}
+
+typedef struct {
+    const char *data_dir;
+    const char *script_archive;
+    const char *start_script;
+    const char *soundfont;
+    const char *save_path;
+} tl_options;
+
+static void print_usage(const char *program)
+{
+    printf(
+        "Usage: %s [options]\n"
+        "\n"
+        "  --data-dir PATH     Game resource directory (default: .)\n"
+        "  --language en|de    Game language (default: en)\n"
+        "  --script NAME       Starting script (default: TITLE.DAT)\n"
+        "  --soundfont PATH    SoundFont file (default: soundfont.sf2)\n"
+        "  --save PATH         Override save file location\n"
+        "  --help              Show this help\n",
+        program
+    );
+}
+
+static int parse_options(tl_options *opt,
+                         int argc, char **argv)
+{
+    *opt = (tl_options) {
+        .data_dir = ".",
+        .script_archive = "DATE",
+        .start_script = "MAIN.DAT",
+        .soundfont = "soundfont.sf2",
+        .save_path = "."
+    };
+
+    for (int i = 1; i < argc; i++) {
+        const char *arg = argv[i];
+
+        if (!strcmp(arg, "--help")) {
+            print_usage(argv[0]);
+            return 1;
+        }
+
+        if (i + 1 >= argc) {
+            fprintf(stderr, "Missing argument: %s\n", arg);
+            return -1;
+        }
+
+        const char *value = argv[++i];
+
+        if (!strcmp(arg, "--data-dir")) {
+            opt->data_dir = value;
+
+        } else if (!strcmp(arg, "--language")) {
+            if (!strcmp(value, "en"))
+                opt->script_archive = "DATE";
+            else if (!strcmp(value, "de"))
+                opt->script_archive = "DATG";
+            else {
+                fprintf(stderr, "Unknown language: %s\n",
+                        value);
+                return -1;
+            }
+
+        } else if (!strcmp(arg, "--script")) {
+            opt->start_script = value;
+
+        } else if (!strcmp(arg, "--soundfont")) {
+            opt->soundfont = value;
+
+        } else if (!strcmp(arg, "--save")) {
+            opt->save_path = value;
+
+        } else {
+            fprintf(stderr, "Unknown option: %s\n", arg);
+            return -1;
+        }
+    }
+
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     static tl_graphics g;
@@ -32,18 +133,55 @@ int main(int argc, char **argv)
     vm_result r;
     SDL_Event event;
 
-    if (argc != 4) {
-        fprintf(stderr, "usage: %s DATE MRS TITLE.DAT\n",
-                argv[0]);
-        return 1;
-    }
+	tl_options opt;
 
-    if (archive_open(&scripts, argv[1]) ||
-        archive_open(&images, argv[2]) ||
-        archive_read(&scripts, argv[3], &data, &size)) {
-        fprintf(stderr, "archive/resource open failed\n");
-        goto done;
-    }
+	int options_result = parse_options(&opt, argc, argv);
+
+	if (options_result != 0)
+		return options_result < 0 ? 1 : 0;
+
+	char scripts_path[TL_PATH_CAPACITY];
+	char images_path[TL_PATH_CAPACITY];
+	char effects_path[TL_PATH_CAPACITY];
+	char music_path[TL_PATH_CAPACITY];
+	char end_path[TL_PATH_CAPACITY];
+	char save_path[TL_PATH_CAPACITY];
+
+	if (path_join(scripts_path, sizeof scripts_path,
+				  opt.data_dir, opt.script_archive) ||
+		path_join(images_path, sizeof images_path,
+				  opt.data_dir, "MRS") ||
+		path_join(effects_path, sizeof effects_path,
+				  opt.data_dir, "EFF") ||
+		path_join(music_path, sizeof music_path,
+				  opt.data_dir, "MIDI") ||
+		path_join(end_path, sizeof end_path,
+				  opt.data_dir, "END") ||
+		path_join(save_path, sizeof save_path,
+				  opt.data_dir, "SAVE")) {
+
+		fprintf(stderr, "Resource path too long\n");
+		return 1;
+	}
+
+	if (archive_open(&scripts, scripts_path) != ARCHIVE_OK) {
+		fprintf(stderr, "Cannot open archive: %s\n",
+				scripts_path);
+		goto done;
+	}
+
+	if (archive_open(&images, images_path) != ARCHIVE_OK) {
+		fprintf(stderr, "Cannot open archive: %s\n",
+				images_path);
+		goto done;
+	}
+
+	if (archive_read(&scripts, opt.start_script,
+					 &data, &size) != ARCHIVE_OK) {
+		fprintf(stderr, "Cannot load script: %s\n",
+				opt.start_script);
+		goto done;
+	}
 
 	graphics_init(&g);
 
@@ -68,12 +206,12 @@ int main(int argc, char **argv)
 		goto done;
 	}
 
-	if (archive_open(&effects, "truelove/EFF") == ARCHIVE_OK) {
+	if (archive_open(&effects, effects_path) == ARCHIVE_OK) {
 		if (audio_open(&audio, &effects) == 0) {
 			v.audio = &audio;
 			v.settings[14] = 1;
-				if (archive_open(&music, "truelove/MIDI") == ARCHIVE_OK &&
-					audio_midi_open(&audio, &music, "soundfont.sf2") == 0) {
+				if (archive_open(&music, music_path) == ARCHIVE_OK &&
+					audio_midi_open(&audio, &music, opt.soundfont) == 0) {
 					v.settings[7] = 1;
 					v.settings[10] = 0;
 
@@ -94,16 +232,19 @@ int main(int argc, char **argv)
 	v.font = &font;
 
 	v.scripts = &scripts;
-	v.end_path = "truelove/END";
-	v.save_path = "SAVE.test";
+	v.end_path = end_path;
+	v.save_path = opt.save_path ? opt.save_path : save_path;
 
 	/* Record the initial script name without its extension. */
-	size_t name_len = strcspn(argv[3], ".");
+	size_t name_len = strcspn(opt.start_script, ".");
 
-	if (name_len <= 8) {
-		memcpy(v.primary_script, argv[3], name_len);
-		v.primary_script[name_len] = '\0';
+	if (name_len == 0 || name_len > 8) {
+		fprintf(stderr, "Invalid starting script name\n");
+		goto done;
 	}
+
+	memcpy(v.primary_script, opt.start_script, name_len);
+	v.primary_script[name_len] = '\0';
 
 	if (renderer_open(&renderer) != 0) {
 		fprintf(stderr, "Renderer open failed: %s\n",
