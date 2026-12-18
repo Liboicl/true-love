@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #ifndef TL_DAT_H
 #define TL_DAT_H
 #include <stddef.h>

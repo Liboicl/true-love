@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #ifndef TL_CANVAS_H
 #define TL_CANVAS_H
 #include "mrs.h"

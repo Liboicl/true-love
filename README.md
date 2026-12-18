@@ -274,3 +274,22 @@ Development has been guided by direct inspection of the original executable and 
 AI-generated code and interpretations are not assumed to be correct. Implementations have been refined through practical testing, comparison with the original engine, and manual investigation of discrepancies.
 
 Although substantial functionality has been verified, the project remains an alpha-quality implementation and may contain errors or incomplete interpretations of the original engine's behavior.
+
+## License
+
+This project is licensed under the GNU General Public License, version 2 or (at your option) any later version (GPL-2.0-or-later). See the [LICENSE](LICENSE) file for details.
+
+This project is an unofficial, independently developed reimplementation of the True Love game engine. Development was assisted by generative AI, alongside human-directed reverse engineering, debugging, and testing.
+
+The original game's assets, scripts, music, and translations are not covered by this license and remain the property of their respective copyright holders.
+
+No original game data is distributed with this project. Users must supply their own lawfully obtained game files.
+
+### Third-party software
+
+This project includes the following third-party libraries, which retain their original licenses:
+
+- [TinySoundFont](https://github.com/schellingb/TinySoundFont) — MIT License.
+- TinyMidiLoader — Zlib License.
+
+Their respective copyright and license notices are retained in the original source files under `third_party/tinysoundfont/`.

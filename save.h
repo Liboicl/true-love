@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #ifndef TL_SAVE_H
 #define TL_SAVE_H
 

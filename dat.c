@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #include "dat.h"
 #include <string.h>
 static unsigned be16(const uint8_t *p) { return ((unsigned)p[0]<<8)|p[1]; }

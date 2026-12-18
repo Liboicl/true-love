@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #ifndef TL_VM_H
 #define TL_VM_H
 #include "dat.h"

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #include "renderer.h"
 #include "archive.h"
 #include <stdio.h>

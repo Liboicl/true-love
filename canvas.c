@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 #include "canvas.h"
 #include <string.h>
 void canvas_clear(tl_canvas *c, uint8_t index) { memset(c->pixels,index,sizeof c->pixels); }
