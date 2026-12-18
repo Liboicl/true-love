@@ -61,7 +61,10 @@ static void audio_callback(void *userdata,
 {
     tl_audio *a = userdata;
 
-    memset(stream, 0, (size_t)len);
+    midi_render(
+    &a->midi,
+    (int16_t *)stream,
+    (unsigned)len / (2 * sizeof(int16_t)));
 
     if (a->effect_position < a->effect_length) {
         size_t remaining =
@@ -112,8 +115,9 @@ int audio_open(tl_audio *a, archive *effects)
 
 void audio_close(tl_audio *a)
 {
-    if (a->device)
-        SDL_CloseAudioDevice(a->device);
+    if (a->device) SDL_CloseAudioDevice(a->device);
+
+    midi_close(&a->midi);
 
     SDL_free(a->effect_buffer);
 
@@ -240,4 +244,76 @@ int audio_play(tl_audio *a, const char *name)
     SDL_free(cvt.buf);
 
     return result;
+}
+
+int audio_midi_open(tl_audio *a, archive *music,
+                    const char *soundfont)
+{
+    if (!a->device)
+        return -1;
+
+    SDL_LockAudioDevice(a->device);
+
+    int result = midi_open(
+        &a->midi,
+        soundfont,
+        a->spec.freq
+    );
+
+    if (result == 0)
+        a->music = music;
+
+    SDL_UnlockAudioDevice(a->device);
+
+    return result;
+}
+
+int audio_midi_load(tl_audio *a, const char *name)
+{
+    char filename[13];
+    uint8_t *data = NULL;
+    size_t size = 0;
+
+    if (!a->device || !a->music)
+        return -1;
+
+    if (!name || !*name || strlen(name) > 8)
+        return -1;
+
+    snprintf(filename, sizeof filename,
+             "%s.MID", name);
+
+    if (archive_read(a->music, filename,
+                     &data, &size) != ARCHIVE_OK)
+        return -1;
+
+    SDL_LockAudioDevice(a->device);
+
+    int result = midi_load(&a->midi, data, size);
+
+    SDL_UnlockAudioDevice(a->device);
+
+    free(data);
+
+    return result;
+}
+
+void audio_midi_play(tl_audio *a)
+{
+    if (!a->device)
+        return;
+
+    SDL_LockAudioDevice(a->device);
+    midi_play(&a->midi);
+    SDL_UnlockAudioDevice(a->device);
+}
+
+void audio_midi_stop(tl_audio *a)
+{
+    if (!a->device)
+        return;
+
+    SDL_LockAudioDevice(a->device);
+    midi_stop(&a->midi);
+    SDL_UnlockAudioDevice(a->device);
 }

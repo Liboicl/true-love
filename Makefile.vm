@@ -1,21 +1,23 @@
 CC ?= cc
-CFLAGS ?= -std=c99 -O2 -Wall -Wextra -pedantic -DHAVE_FONTCONFIG
+CFLAGS ?= -std=c99 -O2 -Wall -Wextra -pedantic -DHAVE_FONTCONFIG -DHAVE_MIDI
 
 SDL_CFLAGS := $(shell pkg-config --cflags sdl2)
 SDL_LIBS := $(shell pkg-config --libs sdl2)
+
+LD_LIBS := -lm
 
 FT_CFLAGS := $(shell pkg-config --cflags freetype2 fontconfig)
 FT_LIBS := $(shell pkg-config --libs freetype2 fontconfig)
 
 SOURCES = vm.c dat.c graphics.c canvas.c archive.c \
-          mrs.c text_table.c font.c animation.c audio.c save.c
+          mrs.c text_table.c font.c animation.c audio.c save.c midi.c
 
 .PHONY: all clean
 
 all: vm_run
 
 vm_run: vm_run.c $(SOURCES) renderer.c
-	$(CC) $(CFLAGS) $(SDL_CFLAGS) $(FT_CFLAGS) -o $@ $^ $(SDL_LIBS) $(FT_LIBS)
+	$(CC) $(CFLAGS) $(SDL_CFLAGS) $(FT_CFLAGS) -o $@ $^ $(SDL_LIBS) $(FT_LIBS) $(LD_LIBS)
 
 
 clean:

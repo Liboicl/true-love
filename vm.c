@@ -1255,6 +1255,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 		case 0x61: {
 			const uint8_t *z;
 			size_t len;
+			char name[9] = {0};
 
 			if (n < 3) goto malformed;
 
@@ -1265,23 +1266,49 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 
 			if (!len || len > 8 || n != len + 3) goto malformed;
 
-			/* Original engine skips MIDI when unavailable or disabled. */
-			if (!v->settings[7] || v->settings[10]) break;
+			if (!v->settings[7] ||
+				v->settings[10] ||
+				!v->audio)
+				break;
 
-			/* MIDI loading and playback not implemented yet. */
-			goto unsupported;
+			memcpy(name, p, len);
+
+			v->midi_playing = 0;
+			audio_midi_stop(v->audio);
+
+			if (audio_midi_load(v->audio, name) != 0) {
+				fprintf(stderr, "MIDI loading failed: %s\n", name);
+				break;
+			}
+
+			if (p[len + 1] == 0) {
+				audio_midi_play(v->audio);
+				v->midi_playing = 1;
+			}
+
+			break;
 		}
-		
+
 		case 0x62:
 			if (n != 0) goto malformed;
 
-			/* TODO: MIDI operation at 0x406fc0. */
+			if (!v->settings[7] ||
+				v->settings[10] ||
+				!v->audio)
+				break;
+
+			audio_midi_play(v->audio);
+			v->midi_playing = 1;
+
 			break;
-	
+
 		case 0x63:
 			if (n != 0) goto malformed;
 
+			if (v->audio) audio_midi_stop(v->audio);
+
 			v->midi_playing = 0;
+
 			break;
 			
 		case 0x66: {

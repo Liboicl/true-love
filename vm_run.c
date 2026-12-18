@@ -15,7 +15,7 @@ int main(int argc, char **argv)
     mrs_image view = {0};
     tl_font font = {0};
     
-    archive effects = {0};
+    archive effects = {0}, music = {0};
 	tl_audio audio = {0};
 
     uint8_t *data = NULL;
@@ -72,6 +72,17 @@ int main(int argc, char **argv)
 		if (audio_open(&audio, &effects) == 0) {
 			v.audio = &audio;
 			v.settings[14] = 1;
+				if (archive_open(&music, "truelove/MIDI") == ARCHIVE_OK &&
+					audio_midi_open(&audio, &music, "soundfont.sf2") == 0) {
+					v.settings[7] = 1;
+					v.settings[10] = 0;
+
+					fprintf(stderr, "MIDI initialized successfully\n");
+				} else {
+					v.settings[10] = 1;
+
+					fprintf(stderr, "MIDI unavailable; continuing without music\n");
+				}
 		}
 	}
 	
@@ -213,7 +224,7 @@ done:
     
 	audio_close(&audio);
 	archive_close(&effects);
-    
+	archive_close(&music);
 
     return ret;
 }
