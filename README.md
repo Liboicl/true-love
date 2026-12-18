@@ -1,0 +1,276 @@
+# True Love — Native Engine Reimplementation
+
+A native reimplementation of the engine used by the Windows visual novel True Love, currently supporting Linux.
+
+The project aims to preserve compatibility with the original game resources while allowing the game to run natively on modern platforms.
+
+## Project Status
+
+**Version: 0.1.0-alpha**
+
+The desktop engine is functional and supports gameplay using both the English and German game resources.
+
+All 66 script opcodes used by the original English and German script archives have been implemented. However, complete gameplay compatibility and exact behavioral equivalence with the original engine have not yet been verified.
+
+## Features
+
+- Native Linux gameplay without Windows, Wine or emulation.
+- Direct compatibility with original True Love game resources.
+- English and German language support.
+- Faithful reproduction of the original graphics, fonts, animations and sound.
+- Compatibility with original saved games and unlocked endings.
+- Windowed and fullscreen gameplay with mouse and keyboard input.
+
+## Supported Platforms
+
+| Platform | Status |
+|---|---|
+| Linux | Working |
+| Windows | Planned / untested |
+| macOS | Untested |
+| Nintendo Switch | Planned |
+
+## Build Dependencies
+
+- C99-compatible compiler
+- GNU Make
+- pkg-config
+- SDL2
+- FreeType 2
+- Fontconfig (optional)
+
+TinySoundFont is included in the source tree.
+
+## Building
+
+Build the release version:
+
+```sh
+make
+```
+
+Build a debug version:
+
+```sh
+make debug
+```
+
+Build with address and undefined behavior sanitizers:
+
+```sh
+make sanitize
+```
+
+To build without Fontconfig:
+
+```sh
+make HAVE_FONTCONFIG=0
+```
+
+To build without MIDI support:
+
+```sh
+make HAVE_MIDI=0
+```
+
+To remove generated build files:
+
+```sh
+make clean
+```
+
+## Game Resources
+
+This project does not include the original game resources. You must supply files from your own copy of True Love.
+
+| File | Purpose |
+|---|---|
+| DATE | English scripts |
+| DATG | German scripts |
+| MRS | Images and animation resources |
+| EFF | Sound effects |
+| MIDI | Music |
+| SAVE | Saved game data |
+| END | Unlocked ending data |
+
+Missing SAVE and END files are automatically initialized. Existing files are preserved and used by the engine.
+
+The original Windows executable is not required.
+
+Back up existing SAVE and END files before using them with an alpha version of this engine.
+
+## Running
+
+The engine searches the current working directory for game resources by default.
+
+Example directory layout:
+
+```text
+game/
+├── truelove
+├── DATE
+├── DATG
+├── MRS
+├── EFF
+├── MIDI
+├── SAVE
+├── END
+├── soundfont.sf2
+└── fonts/
+    ├── initial.fon
+    ├── normal.fon
+    └── bold.ttf
+```
+
+From the game directory:
+
+```sh
+./truelove
+```
+
+Alternatively, specify a separate resource directory:
+
+```sh
+./truelove --data-dir /path/to/game
+```
+
+Run using German scripts:
+
+```sh
+./truelove --language de
+```
+
+## Fonts
+
+The original game uses three different Windows font modes. The following font files have been tested against the original game running under Windows 98 and provide the closest visual match found so far.
+
+| Font mode | Font face | Original filename | Engine filename |
+|---|---|---|---|
+| Initial | MS Serif | `SERIFE.FON` | `initial.fon` |
+| Normal | Courier | `COURE.FON` | `normal.fon` |
+| Bold | Courier New Bold | `COURBD.TTF` | `bold.ttf` |
+
+Place these files in the `fonts` directory, renaming them as indicated above.
+
+```text
+fonts/
+├── initial.fon
+├── normal.fon
+└── bold.ttf
+```
+
+Using the original raster fonts is recommended for accurate character spacing, line wrapping, and visual fidelity.
+
+The engine also supports alternative fonts in TTF, OTF, TTC, FON, FNT, BDF and PCF formats, subject to FreeType support.
+
+A generic `font.ttf` may be supplied as a fallback. When built with Fontconfig support, the engine can also attempt to locate suitable system fonts.
+
+Microsoft fonts are not included with this project. Users must obtain them from a legally licensed source.
+
+## Music
+
+MIDI playback is implemented using [TinySoundFont](https://github.com/schellingb/TinySoundFont) and requires a compatible SF2 SoundFont.
+
+The engine has been developed and tested using [GeneralUser GS](https://schristiancollins.com/generaluser.php) by S. Christian Collins, which is the recommended SoundFont.
+
+Download GeneralUser GS, extract the SF2 file, and rename it to `soundfont.sf2` in the current working directory.
+
+Alternatively, specify a SoundFont directly:
+
+```sh
+./truelove --soundfont /path/to/GeneralUser-GS.sf2
+```
+
+Other compatible SF2 SoundFonts may work, but instrument balance and playback quality may differ.
+
+## Controls
+
+| Input | Action |
+|---|---|
+| Left mouse button | Advance / select |
+| Right mouse button | Go back |
+| Enter | Advance dialogue |
+| Space | Advance dialogue |
+| Escape | Advance dialogue |
+| F11 | Toggle fullscreen |
+| Ctrl+Q | Quit |
+
+Holding Enter, Space, or Escape repeatedly advances dialogue, matching the behavior observed in the original game.
+
+Menu selection currently requires a mouse.
+
+## Command-Line Options
+
+| Option | Description |
+|---|---|
+| `--data-dir PATH` | Game resource directory |
+| `--language en` | English scripts (default) |
+| `--language de` | German scripts |
+| `--script FILE` | Override the initial script |
+| `--soundfont PATH` | SoundFont file |
+| `--font-dir PATH` | Font directory |
+| `--save PATH` | Override the SAVE file location |
+| `-q`, `--quiet` | Suppress informational logging |
+| `-v` | Increase logging verbosity |
+| `-vv` | Enable trace logging |
+| `--verbose LEVEL` | Set logging verbosity from 0–3 |
+| `--help` | Display usage information |
+
+## Known Limitations
+
+- Not all story routes and endings have been tested.
+- Some engine behaviors are approximations of the original implementation.
+- Font appearance depends on the available fonts.
+- Keyboard menu navigation and controller support are not yet implemented.
+
+### Cross-Language Save Compatibility
+
+Saved games are not interchangeable between the English and German versions. This limitation also exists in the original Windows game.
+
+The original SAVE format stores script offsets that differ between language versions. Loading a save created in another language may result in incorrect gameplay behavior or script execution errors.
+
+If you wish to play both language versions, use separate SAVE files:
+
+```sh
+./truelove --language en --save SAVE.EN
+./truelove --language de --save SAVE.DE
+```
+
+By default, both language versions use the original `SAVE` filename.
+
+## Roadmap
+
+- Complete gameplay compatibility testing
+- Improve visual and timing fidelity
+- Add controller navigation
+- Port to other systems
+- Improve portability across desktop platforms
+- Establish automated regression tests
+- Package a font that matches the Windows fonts as close as possible.
+
+## Disclaimer
+
+This is an unofficial engine reimplementation and is not affiliated with the original game developers or publishers.
+
+Original game assets, characters, music, dialogue, and other copyrighted content remain the property of their respective rights holders.
+
+Users must supply their own legally obtained game resources.
+
+## Development and AI Transparency
+
+This project was developed through a combination of manual reverse engineering, AI-assisted analysis, code generation, and hands-on testing.
+
+AI was used extensively to assist with:
+
+- Analyzing disassembled x86 machine code.
+- Reverse engineering original resource formats and script opcodes.
+- Reconstructing engine behavior in portable C.
+- Generating, reviewing, and refactoring implementation code.
+- Diagnosing compatibility issues.
+- Preparing documentation.
+
+Development has been guided by direct inspection of the original executable and game resources, with iterative testing against the original game running under Windows 98.
+
+AI-generated code and interpretations are not assumed to be correct. Implementations have been refined through practical testing, comparison with the original engine, and manual investigation of discrepancies.
+
+Although substantial functionality has been verified, the project remains an alpha-quality implementation and may contain errors or incomplete interpretations of the original engine's behavior.
