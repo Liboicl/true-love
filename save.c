@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <errno.h>
 
 static uint16_t read_le16(const uint8_t *p)
 {
@@ -116,6 +117,70 @@ int save_write(const char *path, unsigned slot,
         fwrite(buffer, 1, sizeof(buffer), f) == sizeof(buffer);
 
     if (fclose(f) != 0) ok = 0;
+
+    return ok ? 0 : -1;
+}
+
+void save_defaults(tl_save *s)
+{
+    static const uint8_t settings[16] = {
+        0, 0, 0, 0, 1, 0, 1, 0,
+        0, 0, 1, 0, 0, 0, 1, 10
+    };
+
+    memset(s, 0, sizeof(*s));
+
+    memcpy(s->settings, settings, sizeof(settings));
+
+    s->primary_checkpoint = 0x0798;
+    memcpy(s->primary_script, "RO_01", 6);
+
+    s->secondary_checkpoint = 0x0798;
+    s->continuation_pc = 0x0798;
+}
+
+int save_init(const char *path)
+{
+    if (!path) return -1;
+
+    FILE *f = fopen(path, "rb");
+
+    if (f) {
+        int ok =
+            fseek(f, 0, SEEK_END) == 0 &&
+            ftell(f) == TL_SAVE_FILE_SIZE;
+
+        if (fclose(f) != 0)
+            ok = 0;
+
+        return ok ? 0 : -1;
+    }
+
+    if (errno != ENOENT) return -1;
+
+    tl_save s;
+    uint8_t buffer[TL_SAVE_RECORD_SIZE];
+
+    save_defaults(&s);
+    save_encode(buffer, &s);
+
+    f = fopen(path, "wb");
+
+    if (!f) return -1;
+
+    int ok = 1;
+
+    for (unsigned i = 0; i < TL_SAVE_SLOT_COUNT; i++) {
+        if (fwrite(buffer, 1, sizeof(buffer), f)
+                != sizeof(buffer)) {
+            ok = 0;
+            break;
+        }
+    }
+
+    if (fclose(f) != 0) ok = 0;
+
+    if (!ok) remove(path);
 
     return ok ? 0 : -1;
 }

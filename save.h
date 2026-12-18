@@ -5,6 +5,7 @@
 
 #define TL_SAVE_RECORD_SIZE 1324
 #define TL_SAVE_SLOT_COUNT 9
+#define TL_SAVE_FILE_SIZE (TL_SAVE_RECORD_SIZE * TL_SAVE_SLOT_COUNT)
 
 typedef struct {
     uint8_t flags[256];
@@ -26,5 +27,7 @@ typedef struct {
 int save_read(const char *path, unsigned slot, tl_save *save);
 int save_write(const char *path, unsigned slot,
                const tl_save *save);
+void save_defaults(tl_save *s);
+int save_init(const char *path);
 
 #endif

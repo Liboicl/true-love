@@ -1,9 +1,12 @@
-#include "vm.h"
-#include "renderer.h"
 #include <SDL2/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "vm.h"
+#include "renderer.h"
+#include "end.h"
+#include "save.h"
 
 #define TL_PATH_CAPACITY 4096
 
@@ -234,6 +237,17 @@ int main(int argc, char **argv)
 	v.scripts = &scripts;
 	v.end_path = end_path;
 	v.save_path = opt.save_path ? opt.save_path : save_path;
+
+	if (save_init(v.save_path) != 0) {
+		fprintf(stderr, "Unable to initialize SAVE: %s\n",
+				v.save_path);
+		goto done;
+	}
+
+	if (end_init(v.end_path) != 0) {
+		fprintf(stderr, "Unable to initialize END: %s\n", v.end_path);
+		goto done;
+	}
 
 	/* Record the initial script name without its extension. */
 	size_t name_len = strcspn(opt.start_script, ".");
