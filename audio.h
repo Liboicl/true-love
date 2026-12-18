@@ -9,6 +9,11 @@ typedef struct {
     SDL_AudioDeviceID device;
     SDL_AudioSpec spec;
     archive *effects;
+
+    uint8_t *effect_buffer;
+    size_t effect_capacity;
+    size_t effect_length;
+    size_t effect_position;
 } tl_audio;
 
 int audio_open(tl_audio *a, archive *effects);

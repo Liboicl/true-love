@@ -5,6 +5,82 @@
 #include <stdio.h>
 #include <limits.h>
 
+static int audio_queue_effect(tl_audio *a,
+                              const Uint8 *samples,
+                              size_t length)
+{
+    size_t remaining;
+    size_t required;
+
+    SDL_LockAudioDevice(a->device);
+
+    remaining = a->effect_length -
+                a->effect_position;
+
+    if (length > SIZE_MAX - remaining) {
+        SDL_UnlockAudioDevice(a->device);
+        return -1;
+    }
+
+    required = remaining + length;
+
+    if (required > a->effect_capacity) {
+        uint8_t *buffer = SDL_realloc(
+            a->effect_buffer, required);
+
+        if (!buffer) {
+            SDL_UnlockAudioDevice(a->device);
+            return -1;
+        }
+
+        a->effect_buffer = buffer;
+        a->effect_capacity = required;
+    }
+
+    if (remaining && a->effect_position) {
+        memmove(a->effect_buffer,
+                a->effect_buffer + a->effect_position,
+                remaining);
+    }
+
+    if (length) {
+        memcpy(a->effect_buffer + remaining,
+               samples, length);
+    }
+
+    a->effect_position = 0;
+    a->effect_length = required;
+
+    SDL_UnlockAudioDevice(a->device);
+
+    return 0;
+}
+
+static void audio_callback(void *userdata,
+                           Uint8 *stream, int len)
+{
+    tl_audio *a = userdata;
+
+    memset(stream, 0, (size_t)len);
+
+    if (a->effect_position < a->effect_length) {
+        size_t remaining =
+            a->effect_length - a->effect_position;
+
+        size_t count = remaining < (size_t)len
+                     ? remaining : (size_t)len;
+
+        SDL_MixAudioFormat(
+            stream,
+            a->effect_buffer + a->effect_position,
+            a->spec.format,
+            (Uint32)count,
+            SDL_MIX_MAXVOLUME);
+
+        a->effect_position += count;
+    }
+}
+
 int audio_open(tl_audio *a, archive *effects)
 {
     SDL_AudioSpec desired = {0};
@@ -20,6 +96,8 @@ int audio_open(tl_audio *a, archive *effects)
     desired.format = AUDIO_S16SYS;
     desired.channels = 2;
     desired.samples = 1024;
+    desired.callback = audio_callback;
+	desired.userdata = a;
 
     a->device = SDL_OpenAudioDevice(
         NULL, 0, &desired, &a->spec, 0);
@@ -37,19 +115,38 @@ void audio_close(tl_audio *a)
     if (a->device)
         SDL_CloseAudioDevice(a->device);
 
+    SDL_free(a->effect_buffer);
+
     memset(a, 0, sizeof *a);
 }
 
 int audio_busy(const tl_audio *a)
 {
-    return a && a->device &&
-           SDL_GetQueuedAudioSize(a->device) != 0;
+    int busy;
+
+    if (!a || !a->device)
+        return 0;
+
+    SDL_LockAudioDevice(a->device);
+
+    busy = a->effect_position < a->effect_length;
+
+    SDL_UnlockAudioDevice(a->device);
+
+    return busy;
 }
 
 void audio_stop(tl_audio *a)
 {
-    if (a && a->device)
-        SDL_ClearQueuedAudio(a->device);
+    if (!a || !a->device)
+        return;
+
+    SDL_LockAudioDevice(a->device);
+
+    a->effect_position = 0;
+    a->effect_length = 0;
+
+    SDL_UnlockAudioDevice(a->device);
 }
 
 int audio_play(tl_audio *a, const char *name)
@@ -65,18 +162,15 @@ int audio_play(tl_audio *a, const char *name)
 
     SDL_AudioCVT cvt;
 
-    if (!a || !a->device || !a->effects)
-        return -1;
+    if (!a || !a->device || !a->effects) return -1;
 
-    if (strlen(name) > 8)
-        return -1;
+    if (strlen(name) > 8) return -1;
 
     snprintf(filename, sizeof filename,
              "%s.WAV", name);
 
     if (archive_read(a->effects, filename,
-                     &data, &size) != ARCHIVE_OK)
-        return -1;
+                     &data, &size) != ARCHIVE_OK) return -1;
 
     if (size > INT_MAX) {
         free(data);
@@ -114,8 +208,8 @@ int audio_play(tl_audio *a, const char *name)
     }
 
     if (result == 0) {
-        result = SDL_QueueAudio(
-            a->device, samples, length);
+		result = audio_queue_effect(
+			a, samples, length);
 
         SDL_FreeWAV(samples);
         return result;
@@ -140,8 +234,8 @@ int audio_play(tl_audio *a, const char *name)
     result = SDL_ConvertAudio(&cvt);
 
     if (result == 0)
-        result = SDL_QueueAudio(
-            a->device, cvt.buf, cvt.len_cvt);
+		result = audio_queue_effect(
+			a, cvt.buf, cvt.len_cvt);
 
     SDL_free(cvt.buf);
 
