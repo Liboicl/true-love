@@ -12,14 +12,6 @@
 
 typedef enum { VM_OK, VM_END, VM_UNSUPPORTED, VM_ERROR, VM_WAIT } vm_result;
 
-typedef struct {
-    uint8_t flags[256];
-    uint8_t flags2[256];
-    uint16_t variables[256];
-    uint8_t byte_variables[256];
-    int valid;
-} tl_save;
-
 #define TL_TEXT_WINDOWS 5
 #define TL_RETURN_STACK_CAPACITY 1024
 #define TL_SETTINGS_COUNT 16
@@ -65,12 +57,12 @@ typedef struct {
 	tl_instruction last; 
 	const char *error;
 	const char *end_path;
+	const char *save_path;
 	
 	uint8_t endings[256];
 	uint16_t variables[256];
 	uint8_t flags[256];
 	uint8_t flags2[256];
-	tl_save saves[256];
 	uint8_t byte_variables[256];
 	
 	archive *scripts;
@@ -136,6 +128,9 @@ typedef struct {
 	tl_animation animation;
 	
 	tl_audio *audio;
+
+	size_t primary_checkpoint;
+	size_t secondary_checkpoint;
 } tl_vm;
 
 int vm_mouse_release(tl_vm *v, int button, int x, int y);

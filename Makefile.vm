@@ -8,7 +8,7 @@ FT_CFLAGS := $(shell pkg-config --cflags freetype2 fontconfig)
 FT_LIBS := $(shell pkg-config --libs freetype2 fontconfig)
 
 SOURCES = vm.c dat.c graphics.c canvas.c archive.c \
-          mrs.c text_table.c font.c animation.c audio.c
+          mrs.c text_table.c font.c animation.c audio.c save.c
 
 .PHONY: all clean
 

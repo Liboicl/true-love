@@ -1,7 +1,9 @@
-#include "vm.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+
+#include "vm.h"
+#include "save.h"
 
 static void vm_menu_highlight(tl_vm *v, unsigned index);
 
@@ -436,7 +438,17 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 	n=i->length;
 	v->error=NULL;
  
-	switch(i->opcode){	
+	switch(i->opcode){
+		case 0x14:
+			if (n != 0) goto malformed;
+
+			if (v->script_context){
+				v->secondary_checkpoint = i->offset;
+			}else{
+				v->primary_checkpoint = i->offset;
+			}
+
+			break;
 		case 0x17:
 			if (n != 1) goto malformed;
 
@@ -518,72 +530,180 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 			break;
 		}
 
-	case 0x23:{
-		uint8_t record;
-		tl_save *s;
+		case 0x23: {
+			uint8_t record;
+			tl_save s = {0};
 
-		if(n!=3) goto malformed;
+			if (n != 3) goto malformed;
 
-		record=(uint8_t)((p[0]+0x54)*3+p[1]);
-		s=&v->saves[record];
+			record = (uint8_t)((p[0] + 0x54) * 3 + p[1]);
 
-		memcpy(s->flags,v->flags,sizeof s->flags);
-		memcpy(s->flags2,v->flags2,sizeof s->flags2);
-		memcpy(s->variables,v->variables,sizeof s->variables);
-		memcpy(v->saves[record].byte_variables,
-			   v->byte_variables,
-			   sizeof v->byte_variables);
+			if (!v->save_path) {
+				v->error = "SAVE path not configured";
+				goto failed;
+			}
 
-		s->valid=1;
+			memcpy(s.flags, v->flags, sizeof s.flags);
+			memcpy(s.flags2, v->flags2, sizeof s.flags2);
+			memcpy(s.byte_variables, v->byte_variables,
+				   sizeof s.byte_variables);
+			memcpy(s.variables, v->variables, sizeof s.variables);
+			memcpy(s.settings, v->settings, sizeof s.settings);
 
-		fprintf(stderr,"Saved state: record=%u\n", (unsigned)record);
-		break;
-	}
-	case 0x24:{
-		uint8_t record;
-		tl_save *s;
+			s.primary_checkpoint = v->primary_checkpoint;
+			s.secondary_checkpoint = v->secondary_checkpoint;
+			s.continuation_pc = v->continuation_pc;
+			s.script_context = v->script_context;
 
-		if(n!=3) goto malformed;
-		if(!p[2]) goto unsupported;
+			memcpy(s.primary_script, v->primary_script, 9);
+			memcpy(s.secondary_script, v->secondary_script, 9);
 
-		record=(uint8_t)((p[0]+0x54)*3+p[1]);
-		s=&v->saves[record];
+			if (save_write(v->save_path, record, &s) != 0) {
+				v->error = "Unable to write SAVE record";
+				goto failed;
+			}
 
-		if(!s->valid){
-			v->error="save record not initialized";
-			goto failed;
+			fprintf(stderr,
+					"Saved state: record=%u context=%d\n",
+					(unsigned)record, v->script_context);
+
+			break;
 		}
 
-		memcpy(v->flags,s->flags,sizeof s->flags);
-		memcpy(v->flags2,s->flags2,sizeof s->flags2);
-		memcpy(v->variables,s->variables,sizeof s->variables);
-		memcpy(v->byte_variables,
-			   v->saves[record].byte_variables,
-			   sizeof v->byte_variables);
+		case 0x24: {
+			uint8_t record;
+			uint8_t mode;
+			tl_save s = {0};
 
-		fprintf(stderr,"Loaded state: record=%u\n", (unsigned)record);
-		break;
-	}
-	case 0x28:{
-		unsigned label;
-		size_t offset;
+			if (n != 3) goto malformed;
 
-		if(n!=2) goto malformed;
+			record = (uint8_t)((p[0] + 0x54) * 3 + p[1]);
+			mode = p[2];
 
-		label=be(p);
+			if (!v->save_path) {
+				v->error = "SAVE path not configured";
+				goto failed;
+			}
 
-		if(dat_label(&v->script,label,&offset)!=DAT_OK){
-			v->error="dat_label failed";
-			goto failed;
+			if (save_read(v->save_path, record, &s) != 0) {
+				v->error = "Unable to read SAVE record";
+				goto failed;
+			}
+
+			if (mode == 0) {
+				char name[9];
+				int previous_context = v->script_context;
+
+				if (s.script_context != 0 &&
+					s.script_context != 1) {
+					v->error = "Invalid saved script context";
+					goto failed;
+				}
+
+				memcpy(name,
+					   s.script_context
+						   ? s.secondary_script
+						   : s.primary_script,
+					   sizeof name);
+
+				name[8] = '\0';
+
+				if (vm_change_script(v, name) != 0) {
+					v->script_context = previous_context;
+					v->error = "Unable to load saved script";
+					goto failed;
+				}
+
+				v->return_depth = 0;
+
+				v->input_waiting = 0;
+				v->menu_active = 0;
+				v->menu_mouse_down = 0;
+				v->menu_selected = 0xffff;
+				v->menu_pressed = 0xffff;
+
+				v->wait_duration = 0;
+				v->wait_blocking = 0;
+
+				for (unsigned j = 0; j < TL_TEXT_WINDOWS; j++) {
+					v->windows[j].visible = 0;
+					v->windows[j].state = 0;
+				}
+
+				v->auxiliary_enabled = 0;
+
+				graphics_fade(g, 1, now, 533);
+			}
+
+			memcpy(v->primary_script, s.primary_script, 9);
+				memcpy(v->secondary_script, s.secondary_script, 9);
+
+			v->primary_checkpoint = s.primary_checkpoint;
+			v->secondary_checkpoint = s.secondary_checkpoint;
+			v->continuation_pc = s.continuation_pc;
+			v->script_context = s.script_context;
+
+			memcpy(v->flags, s.flags, sizeof v->flags);
+			memcpy(v->flags2, s.flags2, sizeof v->flags2);
+			memcpy(v->byte_variables, s.byte_variables,
+				   sizeof v->byte_variables);
+			memcpy(v->variables, s.variables, sizeof v->variables);
+
+			fprintf(stderr,
+				"LOAD: slot=%u mode=%u context=%u\n"
+				"  Primary:   %s @ %04x\n"
+				"  Secondary: %s @ %04x\n"
+				"  Return PC: %04x\n"
+				"  Active PC: %04zx\n",
+				(unsigned)record,
+				(unsigned)mode,
+				(unsigned)s.script_context,
+				s.primary_script,
+				(unsigned)s.primary_checkpoint,
+				s.secondary_script,
+				(unsigned)s.secondary_checkpoint,
+				(unsigned)s.continuation_pc,
+				v->script.pc);
+
+			break;
 		}
 
-		if(dat_seek(&v->script,offset)!=DAT_OK){
-			v->error="dat_seek failed";
-			goto failed;
+		case 0x28:{
+			unsigned label;
+			size_t offset;
+
+			if(n!=2) goto malformed;
+
+			label=be(p);
+
+			if(dat_label(&v->script,label,&offset)!=DAT_OK){
+				v->error="dat_label failed";
+				goto failed;
+			}
+
+			if(dat_seek(&v->script,offset)!=DAT_OK){
+				v->error="dat_seek failed";
+				goto failed;
+			}
+
+			break;
 		}
 
-		break;
-	}
+		case 0x29: {
+			if (n != 0) goto malformed;
+
+			size_t checkpoint = v->script_context
+				? v->secondary_checkpoint
+				: v->primary_checkpoint;
+
+			if (checkpoint != 0) {
+				v->return_depth = 0;
+
+				if (dat_seek(&v->script, checkpoint) != DAT_OK) goto failed;
+			}
+
+			break;
+		}
 	
 		case 0x2b: {
 			unsigned label;
@@ -1504,6 +1624,45 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 							v->windows[j].foreground = color;
 
 						continue;
+
+					case 0x09:
+					case 0x0a: {
+						char number[272];
+
+						if (n - pos < 3) goto malformed;
+
+						unsigned index = p[pos++];
+						unsigned width = p[pos++];
+						unsigned padding = p[pos++];
+
+						int value = (cmd == 0x09)
+							? (int8_t)v->byte_variables[index]
+							: (int16_t)v->variables[index];
+
+						int length = snprintf(
+							number, sizeof number,
+							padding ? "%0*d" : "%*d",
+							(int)width, value);
+
+						if (length < 0 ||
+							(size_t)length >= sizeof number)
+							goto failed;
+
+						for (int j = 0; j < length; j++) {
+							advance = font_draw(
+								v->font,
+								&v->graphics->surface[0],
+								cursor_x, y,
+								&number[j], 1, color
+							);
+
+							if (advance < 0) goto failed;
+
+							cursor_x += advance;
+						}
+
+						continue;
+					}
 
 					case 0x0c:
 						/* Insert low byte of word variable. */

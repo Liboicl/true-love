@@ -84,6 +84,7 @@ int main(int argc, char **argv)
 
 	v.scripts = &scripts;
 	v.end_path = "truelove/END";
+	v.save_path = "SAVE.test";
 
 	/* Record the initial script name without its extension. */
 	size_t name_len = strcspn(argv[3], ".");
