@@ -9,6 +9,7 @@ CORE_SOURCES := \
     save.c \
     end.c \
     path.c \
+    log.c \
     vm.c
 
 SERVICE_SOURCES := \

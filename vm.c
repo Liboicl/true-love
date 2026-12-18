@@ -4,6 +4,7 @@
 
 #include "vm.h"
 #include "save.h"
+#include "log.h"
 
 static void vm_menu_highlight(tl_vm *v, unsigned index);
 
@@ -188,7 +189,7 @@ static int vm_menu_release(tl_vm *v,
 int vm_mouse_release(tl_vm *v, int button, int x, int y)
 {
 	
-	fprintf(stderr,
+	tl_log(TL_LOG_DEBUG,
     "Mouse release: button=%d x=%d y=%d menu=%d input=%d\n",
     button, x, y,
     v->menu_active,
@@ -505,7 +506,7 @@ static int vm_window_open(tl_vm *v, tl_window_style *w)
     int bottom_y = border_height + tile_height;
 
     w->visible = 1;
-    printf("WINDOW: opened slot=%u x=%d y=%d w=%d h=%d\n",
+    tl_log(TL_LOG_DEBUG,"WINDOW: opened slot=%u x=%d y=%d w=%d h=%d\n",
        slot, w->x, w->y, w->width, w->height);
 
     /* Interior tiles. */
@@ -623,7 +624,7 @@ static void vm_window_restore(tl_vm *v, tl_window_style *w)
     if (!w->enabled || !w->visible ||
         !w->background_valid) return;
 
-        printf("WINDOW: restoring x=%d y=%d w=%d h=%d\n",
+        tl_log(TL_LOG_DEBUG,"WINDOW: restoring x=%d y=%d w=%d h=%d\n",
        w->saved_x, w->saved_y,
        w->saved_width, w->saved_height);
 
@@ -764,7 +765,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 				goto failed;
 			}
 
-			fprintf(stderr,
+			tl_log(TL_LOG_DEBUG,
 				"Loaded text table: %s (%zu entries, stride=%zu)\n",
 				name, v->names.count, v->names.stride);
 
@@ -800,7 +801,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 
 			if (text_table_set(&v->names, index, buffer) != 0) goto failed;
 			
-			printf("Text table [%u] = \"%s\"\n", index, buffer);
+			tl_log(TL_LOG_DEBUG,"Text table [%u] = \"%s\"\n", index, buffer);
 
 			break;
 		}
@@ -838,7 +839,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 				goto failed;
 			}
 
-			fprintf(stderr,
+			tl_log(TL_LOG_DEBUG,
 					"Saved state: record=%u context=%d\n",
 					(unsigned)record, v->script_context);
 
@@ -925,7 +926,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 				   sizeof v->byte_variables);
 			memcpy(v->variables, s.variables, sizeof v->variables);
 
-			fprintf(stderr,
+			tl_log(TL_LOG_DEBUG,
 				"LOAD: slot=%u mode=%u context=%u\n"
 				"  Primary:   %s @ %04x\n"
 				"  Secondary: %s @ %04x\n"
@@ -1636,7 +1637,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 			audio_midi_stop(v->audio);
 
 			if (audio_midi_load(v->audio, name) != 0) {
-				fprintf(stderr, "MIDI loading failed: %s\n", name);
+				tl_log(TL_LOG_WARNING, "MIDI loading failed: %s\n", name);
 				break;
 			}
 
@@ -1695,7 +1696,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 				break;
 
 			if (audio_play(v->audio, name) != 0)
-				fprintf(stderr, "Audio playback failed: %s\n",
+				tl_log(TL_LOG_WARNING, "Audio playback failed: %s\n",
 						name);
 
 			break;
@@ -2122,7 +2123,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 
 			v->current_window = p[8];
 
-			printf("Configured window %u: %dx%d at (%d,%d)\n",
+			tl_log(TL_LOG_DEBUG,"Configured window %u: %dx%d at (%d,%d)\n",
 				   v->current_window,
 				   window->width, window->height,
 				   window->x, window->y);
@@ -2206,7 +2207,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 			mrs_free(target);
 			*target = im;
 
-			printf("Loaded %s: %s (%ux%u)\n",
+			tl_log(TL_LOG_DEBUG,"Loaded %s: %s (%ux%u)\n",
 				   i->opcode == 0x87 ? "click marker" :
 				   i->opcode == 0x16 ? "auxiliary skin" :
 									   "window skin",
@@ -2236,7 +2237,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 			window->marker_y = be(p + 2);
 			window->marker_parameter = p[4];
 
-			printf("Configured window %u marker: (%d,%d), parameter=%d\n",
+			tl_log(TL_LOG_DEBUG,"Configured window %u marker: (%d,%d), parameter=%d\n",
 				   (unsigned)p[5],
 				   window->marker_x,
 				   window->marker_y,
@@ -2533,7 +2534,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 					goto failed;
 				}
 
-				printf("Allocated %u additional graphics surfaces\n", (unsigned)p[0]);
+				tl_log(TL_LOG_DEBUG,"Allocated %u additional graphics surfaces\n", (unsigned)p[0]);
 			} else {
 				graphics_release_extra(v->graphics);
 			}
@@ -2612,7 +2613,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 			v->menu_left_label = be(p);
 			v->menu_right_label = be(p + 2);
 
-			fprintf(stderr,
+			tl_log(TL_LOG_DEBUG,
 				"AD: mode=%u active=%d mouse=(%d,%d) "
 				"left=%04x right=%04x count=%u\n",
 				v->auxiliary_mode,
@@ -2629,7 +2630,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 				if (vm_menu_load(v, be(p + 4), p[6]) != 0) goto malformed;
 
 				v->menu_active = 1;
-				fprintf(stderr, "AD: entering persistent menu\n");
+				tl_log(TL_LOG_DEBUG, "AD: entering persistent menu\n");
 
 				vm_mouse_motion(v, v->mouse_x, v->mouse_y);
 

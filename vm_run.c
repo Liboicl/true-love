@@ -8,6 +8,7 @@
 #include "end.h"
 #include "save.h"
 #include "path.h"
+#include "log.h"
 
 typedef struct {
     const char *data_dir;
@@ -16,6 +17,7 @@ typedef struct {
     const char *soundfont;
     const char *save_path;
     const char *font_dir;
+    tl_log_level verbosity;
 } tl_options;
 
 static void print_usage(const char *program)
@@ -29,6 +31,10 @@ static void print_usage(const char *program)
         "  --soundfont PATH    SoundFont file (default: soundfont.sf2)\n"
         "  --save PATH         Override save file location\n"
 		"  --font-dir PATH     Font directory (default: fonts)\n"
+		"  -q, --quiet        Errors and warnings only\n"
+		"  -v                 Enable debug logging\n"
+		"  -vv                Enable instruction tracing\n"
+		"  --verbose LEVEL    Set verbosity (0-3, default: 1)\n"
         "  --help              Show this help\n",
         program
     );
@@ -43,7 +49,8 @@ static int parse_options(tl_options *opt,
         .start_script = "MAIN.DAT",
         .soundfont = "soundfont.sf2",
         .save_path = NULL,
-        .font_dir = "fonts"
+        .font_dir = "fonts",
+        .verbosity = TL_LOG_INFO,
     };
 
     for (int i = 1; i < argc; i++) {
@@ -53,6 +60,22 @@ static int parse_options(tl_options *opt,
             print_usage(argv[0]);
             return 1;
         }
+        
+		if (!strcmp(arg, "-q") || !strcmp(arg, "--quiet")) {
+			opt->verbosity = TL_LOG_ERROR;
+			continue;
+		}
+
+		if (!strcmp(arg, "-v")) {
+			if (opt->verbosity < TL_LOG_TRACE)
+				opt->verbosity++;
+			continue;
+		}
+
+		if (!strcmp(arg, "-vv")) {
+			opt->verbosity = TL_LOG_TRACE;
+			continue;
+		}
 
         if (i + 1 >= argc) {
             fprintf(stderr, "Missing argument: %s\n", arg);
@@ -87,6 +110,18 @@ static int parse_options(tl_options *opt,
         } else if (!strcmp(arg, "--font-dir")) {
 			opt->font_dir = value;
 
+		} else if (!strcmp(arg, "--verbose")) {
+			if (strlen(value) != 1 ||
+				value[0] < '0' || value[0] > '3') {
+
+				fprintf(stderr,
+						"Invalid verbosity level: %s (expected 0-3)\n",
+						value);
+				return -1;
+			}
+
+			opt->verbosity = (tl_log_level)(value[0] - '0');
+		
 		}else {
             fprintf(stderr, "Unknown option: %s\n", arg);
             return -1;
@@ -127,8 +162,9 @@ int main(int argc, char **argv)
 
 	int options_result = parse_options(&opt, argc, argv);
 
-	if (options_result != 0)
-		return options_result < 0 ? 1 : 0;
+	if (options_result != 0) return options_result < 0 ? 1 : 0;
+		
+	log_set_level(opt.verbosity);
 
 	char scripts_path[TL_PATH_CAPACITY];
 	char images_path[TL_PATH_CAPACITY];
@@ -150,25 +186,25 @@ int main(int argc, char **argv)
 		path_join(save_path, sizeof save_path,
 				  opt.data_dir, "SAVE")) {
 
-		fprintf(stderr, "Resource path too long\n");
+		tl_log(TL_LOG_WARNING, "Resource path too long\n");
 		return 1;
 	}
 
 	if (archive_open(&scripts, scripts_path) != ARCHIVE_OK) {
-		fprintf(stderr, "Cannot open archive: %s\n",
+		tl_log(TL_LOG_WARNING, "Cannot open archive: %s\n",
 				scripts_path);
 		goto done;
 	}
 
 	if (archive_open(&images, images_path) != ARCHIVE_OK) {
-		fprintf(stderr, "Cannot open archive: %s\n",
+		tl_log(TL_LOG_WARNING, "Cannot open archive: %s\n",
 				images_path);
 		goto done;
 	}
 
 	if (archive_read(&scripts, opt.start_script,
 					 &data, &size) != ARCHIVE_OK) {
-		fprintf(stderr, "Cannot load script: %s\n",
+		tl_log(TL_LOG_WARNING, "Cannot load script: %s\n",
 				opt.start_script);
 		goto done;
 	}
@@ -176,7 +212,7 @@ int main(int argc, char **argv)
 	graphics_init(&g);
 
 	if (vm_open(&v, data, size, &g, &images)) {
-		fprintf(stderr, "DAT open failed\n");
+		tl_log(TL_LOG_WARNING, "DAT open failed\n");
 		goto done;
 	}
 	
@@ -188,7 +224,7 @@ int main(int argc, char **argv)
 	);
 
 	if (font_result != 0) {
-		fprintf(stderr, "Failed to load font\n");
+		tl_log(TL_LOG_WARNING, "Failed to load font\n");
 		goto done;
 	}
 
@@ -201,17 +237,17 @@ int main(int argc, char **argv)
 					v.settings[7] = 1;
 					v.settings[10] = 0;
 
-					fprintf(stderr, "MIDI initialized successfully\n");
+					tl_log(TL_LOG_INFO, "MIDI initialized successfully\n");
 				} else {
 					v.settings[10] = 1;
 
-					fprintf(stderr, "MIDI unavailable; continuing without music\n");
+					tl_log(TL_LOG_WARNING, "MIDI unavailable; continuing without music\n");
 				}
 		}
 	}
 	
 	for (char ch = 'A'; ch <= 'Z'; ch++) {
-		printf("%c: %d pixels\n",
+		tl_log(TL_LOG_DEBUG, "%c: %d pixels\n",
 			   ch, font_measure(&font, &ch, 1));
 	}
 
@@ -222,13 +258,13 @@ int main(int argc, char **argv)
 	v.save_path = opt.save_path ? opt.save_path : save_path;
 
 	if (save_init(v.save_path) != 0) {
-		fprintf(stderr, "Unable to initialize SAVE: %s\n",
+		tl_log(TL_LOG_WARNING, "Unable to initialize SAVE: %s\n",
 				v.save_path);
 		goto done;
 	}
 
 	if (end_init(v.end_path) != 0) {
-		fprintf(stderr, "Unable to initialize END: %s\n", v.end_path);
+		tl_log(TL_LOG_WARNING, "Unable to initialize END: %s\n", v.end_path);
 		goto done;
 	}
 
@@ -236,7 +272,7 @@ int main(int argc, char **argv)
 	size_t name_len = strcspn(opt.start_script, ".");
 
 	if (name_len == 0 || name_len > 8) {
-		fprintf(stderr, "Invalid starting script name\n");
+		tl_log(TL_LOG_WARNING, "Invalid starting script name\n");
 		goto done;
 	}
 
@@ -244,7 +280,7 @@ int main(int argc, char **argv)
 	v.primary_script[name_len] = '\0';
 
 	if (renderer_open(&renderer) != 0) {
-		fprintf(stderr, "Renderer open failed: %s\n",
+		tl_log(TL_LOG_WARNING, "Renderer open failed: %s\n",
 				SDL_GetError());
 		goto done;
 	}
@@ -259,7 +295,7 @@ int main(int argc, char **argv)
 									 event.button.button,
 									 event.button.x,
 									 event.button.y) < 0) {
-					fprintf(stderr, "Invalid input destination\n");
+					tl_log(TL_LOG_WARNING, "Invalid input destination\n");
 					halted = 1;
 				}
 			}
@@ -296,7 +332,7 @@ int main(int argc, char **argv)
                 break;
 
 			if (r == VM_END) {
-				puts("End of script");
+				tl_log(TL_LOG_DEBUG, "End of script");
 				ret = 0;
 				running = 0;
 				break;
@@ -304,16 +340,20 @@ int main(int argc, char **argv)
 
             steps++;
 
-            printf("%06zx +%06zx  %02X %zu",
-                   v.last.offset,
-                   v.last.offset - v.script.code,
-                   v.last.opcode,
-                   v.last.length);
+			if (log_enabled(TL_LOG_TRACE)) {
+				tl_log(TL_LOG_TRACE,
+					   "%06zx +%06zx  %02X %zu",
+					   v.last.offset,
+					   v.last.offset - v.script.code,
+					   v.last.opcode,
+					   v.last.length);
 
-            for (k = 0; k < v.last.length; k++)
-                printf(" %02x", v.last.payload[k]);
+				for (k = 0; k < v.last.length; k++)
+					tl_log(TL_LOG_TRACE,
+						   " %02x", v.last.payload[k]);
 
-            puts("");
+				tl_log(TL_LOG_TRACE, "\n");
+			}
 
             if (r != VM_OK) {
                 printf("%s%s%s\n",
@@ -339,7 +379,7 @@ int main(int argc, char **argv)
 
         if (renderer_image(&renderer, &view) != 0 ||
             renderer_draw(&renderer) != 0) {
-            fprintf(stderr, "Rendering failed: %s\n",
+            tl_log(TL_LOG_WARNING, "Rendering failed: %s\n",
                     SDL_GetError());
             ret = 1;
             break;

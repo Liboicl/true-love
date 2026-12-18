@@ -2,6 +2,7 @@
 
 #include "font.h"
 #include "path.h"
+#include "log.h"
 
 #include FT_SYNTHESIS_H
 
@@ -82,31 +83,33 @@ static void font_inspect(FT_Library library, const char *path)
     long count = face->num_faces;
     FT_Done_Face(face);
 
-    printf("[FONT] %s: %ld faces\n", path, count);
+    tl_log(TL_LOG_DEBUG,"[FONT] %s: %ld faces\n", path, count);
 
-    for (long i = 0; i < count; i++) {
-        if (FT_New_Face(library, path, i, &face)) continue;
+	if(log_enabled(TL_LOG_DEBUG)){
+		for (long i = 0; i < count; i++) {
+			if (FT_New_Face(library, path, i, &face)) continue;
 
-        printf("  Face %ld: %s (%s), scalable=%d\n",
-               i,
-               face->family_name,
-               face->style_name,
-               !!FT_IS_SCALABLE(face));
+			printf("  Face %ld: %s (%s), scalable=%d\n",
+				   i,
+				   face->family_name,
+				   face->style_name,
+				   !!FT_IS_SCALABLE(face));
 
-        for (int j = 0; j < face->num_fixed_sizes; j++) {
-            FT_Bitmap_Size *s = &face->available_sizes[j];
+			for (int j = 0; j < face->num_fixed_sizes; j++) {
+				FT_Bitmap_Size *s = &face->available_sizes[j];
 
-            printf("    Strike %d: width=%d height=%d "
-                   "x_ppem=%.2f y_ppem=%.2f\n",
-                   j,
-                   s->width,
-                   s->height,
-                   s->x_ppem / 64.0,
-                   s->y_ppem / 64.0);
-        }
+				printf("    Strike %d: width=%d height=%d "
+					   "x_ppem=%.2f y_ppem=%.2f\n",
+					   j,
+					   s->width,
+					   s->height,
+					   s->x_ppem / 64.0,
+					   s->y_ppem / 64.0);
+			}
 
-        FT_Done_Face(face);
-    }
+			FT_Done_Face(face);
+		}
+	}
 }
 
 static int font_set_size(FT_Face face, unsigned size)
@@ -183,14 +186,16 @@ static int font_open_local(tl_font *f,
 
         if (FT_New_Face(f->library, path, 0, &loaded)) continue;
 
-        if (!FT_IS_SCALABLE(loaded)) font_inspect(f->library, path);
+		if (log_enabled(TL_LOG_DEBUG) &&
+			!FT_IS_SCALABLE(loaded))
+			font_inspect(f->library, path);
 
         if (font_set_size(loaded, f->size)) {
             FT_Done_Face(loaded);
             continue;
         }
 
-        printf("[FONT] Local override: %s\n", path);
+        tl_log(TL_LOG_INFO, "[FONT] Local override: %s\n", path);
 
         *face = loaded;
         return 0;
@@ -236,13 +241,14 @@ int font_select(tl_font *f, tl_font_mode mode)
         mode == TL_FONT_BOLD &&
         !(f->face->style_flags & FT_STYLE_FLAG_BOLD);
 
-    printf("[FONT] Selected mode %d: %s (%s)%s\n",
+    tl_log(TL_LOG_DEBUG,"[FONT] Selected mode %d: %s (%s)%s\n",
            mode,
            f->face->family_name,
            f->face->style_name,
            f->bold ? " [synthetic bold]" : "");
 
-printf("[FONT] Height=%ld Ascent=%ld Descent=%ld "
+	tl_log(TL_LOG_DEBUG,
+       "[FONT] Height=%ld Ascent=%ld Descent=%ld "
        "A=%d i=%d W=%d\n",
        (long)(f->face->size->metrics.height >> 6),
        (long)(f->face->size->metrics.ascender >> 6),
