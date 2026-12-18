@@ -186,41 +186,23 @@ static int vm_menu_release(tl_vm *v,
     return 1;
 }
 
-int vm_mouse_release(tl_vm *v, int button, int x, int y)
+static int vm_input_release(tl_vm *v, int button)
 {
-	
-	tl_log(TL_LOG_DEBUG,
-    "Mouse release: button=%d x=%d y=%d menu=%d input=%d\n",
-    button, x, y,
-    v->menu_active,
-    v->input_waiting);
     uint16_t label;
     size_t offset;
-    
-    v->mouse_x = x;
-	v->mouse_y = y;
 
-	if (button == 1)
-		v->mouse_left_down = 0;
-
-	if (button == 3)
-		v->mouse_right_down = 0;
-
-	if (v->menu_active)
-		return vm_menu_release(v, button, x, y);
-		
     if (!v->input_waiting) return 0;
 
     switch (button) {
-		case 1:
-			label = v->input_left_label;
-			break;
+        case 1:
+            label = v->input_left_label;
+            break;
 
-		case 3:
-			label = v->input_right_label;
-			break;
+        case 3:
+            label = v->input_right_label;
+            break;
 
-		default:
+        default:
 			return 0;
     }
 
@@ -228,11 +210,36 @@ int vm_mouse_release(tl_vm *v, int button, int x, int y)
 
     if (dat_seek(&v->script, offset) != DAT_OK) return -1;
 
-    v->mouse_x = x;
-    v->mouse_y = y;
     v->input_waiting = 0;
 
     return 1;
+}
+
+int vm_mouse_release(tl_vm *v, int button, int x, int y)
+{
+    tl_log(TL_LOG_DEBUG,
+           "Mouse release: button=%d x=%d y=%d menu=%d input=%d\n",
+           button, x, y,
+           v->menu_active,
+           v->input_waiting);
+
+    v->mouse_x = x;
+    v->mouse_y = y;
+
+    if (button == 1) v->mouse_left_down = 0;
+
+    if (button == 3) v->mouse_right_down = 0;
+
+    if (v->menu_active) return vm_menu_release(v, button, x, y);
+
+    return vm_input_release(v, button);
+}
+
+int vm_confirm(tl_vm *v)
+{
+    if (v->menu_active) return 0;
+
+    return vm_input_release(v, 1);
 }
 
 static void vm_menu_parse(tl_menu_entry *entry,

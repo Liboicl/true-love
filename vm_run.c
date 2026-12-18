@@ -310,11 +310,34 @@ int main(int argc, char **argv)
 			
             if (event.type == SDL_QUIT) running = 0;
 
-            if (event.type == SDL_KEYDOWN) {
-                if (event.key.keysym.sym == SDLK_ESCAPE) running = 0;
+			if (event.type == SDL_KEYDOWN) {
+				switch (event.key.keysym.sym) {
+					case SDLK_F11:
+						if (!event.key.repeat)
+							renderer_fullscreen(&renderer);
+						break;
 
-                if (event.key.keysym.sym == SDLK_F11) renderer_fullscreen(&renderer);
-            }
+					case SDLK_q:
+						if (event.key.keysym.mod & KMOD_CTRL)
+							running = 0;
+						break;
+
+					case SDLK_ESCAPE:
+					case SDLK_RETURN:
+					case SDLK_KP_ENTER:
+					case SDLK_SPACE:
+						if (!halted && vm_confirm(&v) < 0) {
+							tl_log(TL_LOG_ERROR,
+								   "Invalid keyboard input destination\n");
+							ret = 1;
+							halted = 1;
+						}
+						break;
+
+					default:
+						break;
+				}
+			}
         }
 
         if (!running) break;

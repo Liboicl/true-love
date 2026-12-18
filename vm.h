@@ -156,4 +156,5 @@ void vm_mouse_down(tl_vm *v, int button, int x, int y);
 int vm_open(tl_vm *v,const uint8_t *data,size_t size,tl_graphics *g,archive *images);
 void vm_close(tl_vm *v);
 vm_result vm_step(tl_vm *v,uint32_t now);
+int vm_confirm(tl_vm *v);
 #endif
