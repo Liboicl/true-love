@@ -221,6 +221,12 @@ done:
     archive_close(&images);
     font_close(&font);
     animation_free(&v.animation);
+	for (unsigned j = 0; j < TL_TEXT_WINDOWS; j++) {
+		free(v.windows[j].saved_background);
+		v.windows[j].saved_background = NULL;
+		v.windows[j].saved_background_capacity = 0;
+		v.windows[j].background_valid = 0;
+	}
     
 	audio_close(&audio);
 	archive_close(&effects);

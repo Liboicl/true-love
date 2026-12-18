@@ -390,6 +390,272 @@ void vm_mouse_down(tl_vm *v, int button, int x, int y)
     v->menu_mouse_down = 1;
 }
 
+static void vm_window_tile(
+    tl_canvas *canvas,
+    const mrs_image *skin,
+    int sx, int sy,
+    int dx, int dy,
+    int width, int height)
+{
+    for (int y = 0; y < height; y++) {
+        if (dy + y < 0 || dy + y >= TL_HEIGHT) continue;
+
+        for (int x = 0; x < width; x++) {
+            if (dx + x < 0 || dx + x >= TL_WIDTH) continue;
+
+            size_t src =
+                (size_t)(sy + y) * skin->width +
+                sx + x;
+
+            size_t dst =
+                (size_t)(dy + y) * TL_WIDTH +
+                dx + x;
+
+            uint8_t image = skin->pixels[src];
+            uint8_t mask = skin->pixels[src + 48];
+
+            canvas->pixels[dst] = (canvas->pixels[dst] & mask) | image;
+        }
+    }
+}
+
+static int vm_window_capture(tl_vm *v, tl_window_style *w)
+{
+    if (!w->enabled || w->visible) return 0;
+
+    if (w->width <= 0 || w->height <= 0) return -1;
+
+    if (w->x < 0 || w->y < 0 ||
+        w->width > TL_WIDTH ||
+        w->height > TL_HEIGHT ||
+        w->x > TL_WIDTH - w->width ||
+        w->y > TL_HEIGHT - w->height) return -1;
+
+    size_t size = (size_t)w->width * w->height;
+
+    if (size > w->saved_background_capacity) {
+        uint8_t *buffer = realloc(
+            w->saved_background, size
+        );
+
+        if (!buffer) return -1;
+
+        w->saved_background = buffer;
+        w->saved_background_capacity = size;
+    }
+
+    tl_canvas *canvas = &v->graphics->surface[0];
+
+    for (int y = 0; y < w->height; y++) {
+        memcpy(
+            w->saved_background + (size_t)y * w->width,
+            canvas->pixels +
+                (w->y + y) * TL_WIDTH + w->x,
+            w->width
+        );
+    }
+
+    w->saved_x = w->x;
+    w->saved_y = w->y;
+    w->saved_width = w->width;
+    w->saved_height = w->height;
+    w->background_valid = 1;
+
+    return 1;
+}
+
+static int vm_window_open(tl_vm *v, tl_window_style *w)
+{
+	if (!w->enabled) return 0;
+
+	if (w->visible)
+		return 0;
+
+    unsigned slot = v->window_skin_slot;
+
+    if (slot >= 2) return -1;
+
+    const mrs_image *skin = &v->window_skin[slot];
+
+    /* Original engine skips opening without a skin. */
+	if (!skin->pixels) return 0;
+
+    int tile_width = 16;
+    int tile_height = slot ? 16 : 20;
+    int border_height = slot ? 16 : 10;
+
+    if (skin->width != 96 ||
+        skin->height < tile_height + border_height * 2) return -1;
+
+    if (w->width < tile_width * 2 ||
+        w->height < border_height * 2) return -1;
+
+    int rc = vm_window_capture(v, w);
+
+    if (rc <= 0) return rc;
+
+    tl_canvas *canvas = &v->graphics->surface[0];
+
+    int left = w->x;
+    int top = w->y;
+    int right = w->x + w->width - tile_width;
+    int bottom = w->y + w->height - border_height;
+
+    int middle_y = border_height;
+    int bottom_y = border_height + tile_height;
+
+    w->visible = 1;
+    printf("WINDOW: opened slot=%u x=%d y=%d w=%d h=%d\n",
+       slot, w->x, w->y, w->width, w->height);
+
+    /* Interior tiles. */
+    for (int y = top + border_height;
+         y < bottom;
+         y += tile_height) {
+
+        int h = bottom - y;
+
+        if (h > tile_height)
+            h = tile_height;
+
+        for (int x = left + tile_width;
+             x < right;
+             x += tile_width) {
+
+            int width = right - x;
+
+            if (width > tile_width)
+                width = tile_width;
+
+            vm_window_tile(
+                canvas, skin,
+                16, middle_y,
+                x, y,
+                width, h
+            );
+        }
+    }
+
+    /* Left and right edges. */
+    for (int y = top + border_height;
+         y < bottom;
+         y += tile_height) {
+
+        int h = bottom - y;
+
+        if (h > tile_height)
+            h = tile_height;
+
+        vm_window_tile(
+            canvas, skin,
+            0, middle_y,
+            left, y,
+            tile_width, h
+        );
+
+        vm_window_tile(
+            canvas, skin,
+            32, middle_y,
+            right, y,
+            tile_width, h
+        );
+    }
+
+    /* Top and bottom edges. */
+    for (int x = left + tile_width;
+         x < right;
+         x += tile_width) {
+
+        int width = right - x;
+
+        if (width > tile_width)
+            width = tile_width;
+
+        vm_window_tile(
+            canvas, skin,
+            16, 0,
+            x, top,
+            width, border_height
+        );
+
+        vm_window_tile(
+            canvas, skin,
+            16, bottom_y,
+            x, bottom,
+            width, border_height
+        );
+    }
+
+    /* Four corners. */
+    vm_window_tile(
+        canvas, skin,
+        0, 0,
+        left, top,
+        tile_width, border_height
+    );
+
+    vm_window_tile(
+        canvas, skin,
+        32, 0,
+        right, top,
+        tile_width, border_height
+    );
+
+    vm_window_tile(
+        canvas, skin,
+        0, bottom_y,
+        left, bottom,
+        tile_width, border_height
+    );
+
+    vm_window_tile(
+        canvas, skin,
+        32, bottom_y,
+        right, bottom,
+        tile_width, border_height
+    );
+
+    return 1;
+}
+
+static void vm_window_restore(tl_vm *v, tl_window_style *w)
+{
+    if (!w->enabled || !w->visible ||
+        !w->background_valid) return;
+
+        printf("WINDOW: restoring x=%d y=%d w=%d h=%d\n",
+       w->saved_x, w->saved_y,
+       w->saved_width, w->saved_height);
+
+    tl_canvas *canvas = &v->graphics->surface[0];
+
+    for (int y = 0; y < w->saved_height; y++) {
+        memcpy(
+            canvas->pixels +
+                (w->saved_y + y) * TL_WIDTH +
+                w->saved_x,
+            w->saved_background +
+                (size_t)y * w->saved_width,
+            w->saved_width
+        );
+    }
+
+    w->visible = 0;
+    w->background_valid = 0;
+}
+
+static void vm_window_close(tl_vm *v, tl_window_style *w)
+{
+    if (w->state == 3 || w->state == 4) {
+        w->visible = 0;
+        w->state = 0;
+        w->background_valid = 0;
+        return;
+    }
+
+    vm_window_restore(v, w);
+}
+
 vm_result vm_step(tl_vm *v,uint32_t now){
 	tl_instruction *i=&v->last;
 	const uint8_t *p;
@@ -637,6 +903,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 				for (unsigned j = 0; j < TL_TEXT_WINDOWS; j++) {
 					v->windows[j].visible = 0;
 					v->windows[j].state = 0;
+					v->windows[j].background_valid = 0;
 				}
 
 				v->auxiliary_enabled = 0;
@@ -750,6 +1017,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 			for (unsigned j = 0; j < TL_TEXT_WINDOWS; j++) {
 				v->windows[j].visible = 0;
 				v->windows[j].state = 0;
+				v->windows[j].background_valid = 0;
 			}
 
 			canvas_clear(&v->graphics->surface[0], 0);
@@ -1566,6 +1834,8 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 							/* Display speaker name from text table. */
 							if (pos >= n) goto malformed;
 
+							if (!positioned && vm_window_open(v, w) < 0) goto failed;
+
 							const char *name = text_table_get(
 								&v->names, p[pos++]
 							);
@@ -1630,6 +1900,10 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 							continue;
 						}
 
+						case 0x05:
+							vm_window_close(v, w);
+							continue;
+
 						case 0x06:
 							/* Newline. */
 							w->cursor_x = w->reset_x;
@@ -1672,8 +1946,9 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 							);
 
 							if (length < 0 ||
-								(size_t)length >= sizeof number)
-								goto failed;
+								(size_t)length >= sizeof number) goto failed;
+
+							if (!positioned && vm_window_open(v, w) < 0) goto failed;
 
 							for (int j = 0; j < length; j++) {
 								advance = font_draw(
@@ -1742,6 +2017,8 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 
 					*cursor_x += advance;
 				} else {
+					if (vm_window_open(v, w) < 0) goto failed;
+
 					int word_width = font_measure(
 						v->font, word, word_length
 					);
@@ -1943,12 +2220,7 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 
 			tl_window_style *window = &v->windows[p[1]];
 
-			if (window->visible) {
-				if (window->state != 3 && window->state != 4) goto unsupported;
-
-				window->visible = 0;
-				window->state = 0;
-			}
+			if (window->visible) vm_window_close(v, window);
 
 			window->enabled = (p[0] == 0);
 
@@ -2340,16 +2612,17 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 			v->menu_left_label = be(p);
 			v->menu_right_label = be(p + 2);
 
-fprintf(stderr,
-    "AD: mode=%u active=%d mouse=(%d,%d) "
-    "left=%04x right=%04x count=%u\n",
-    v->auxiliary_mode,
-    v->menu_active,
-    v->mouse_x,
-    v->mouse_y,
-    v->menu_left_label,
-    v->menu_right_label,
-    p[6]);
+			fprintf(stderr,
+				"AD: mode=%u active=%d mouse=(%d,%d) "
+				"left=%04x right=%04x count=%u\n",
+				v->auxiliary_mode,
+				v->menu_active,
+				v->mouse_x,
+				v->mouse_y,
+				v->menu_left_label,
+				v->menu_right_label,
+				p[6]);
+
 			if (v->auxiliary_mode & 4) {
 				/* Persistent interactive menu. */
 

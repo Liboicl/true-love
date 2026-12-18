@@ -37,6 +37,15 @@ typedef struct {
     
     int marker_x, marker_y;
 	int marker_parameter;
+
+	uint8_t *saved_background;
+	size_t saved_background_capacity;
+
+	int saved_x;
+	int saved_y;
+	int saved_width;
+	int saved_height;
+	int background_valid;
 } tl_window_style;
 
 typedef struct {
