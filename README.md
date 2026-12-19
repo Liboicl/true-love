@@ -25,7 +25,7 @@ All 66 script opcodes used by the original English and German script archives ha
 | Platform | Status |
 |---|---|
 | Linux | Working |
-| [Windows](#windows-cross-compilation) | Working |
+| [Windows](#windows) | Working |
 | macOS | Untested |
 
 ## Building
@@ -49,39 +49,27 @@ TinySoundFont is included in the source tree.
 |---|---|
 | `make` | Linux (default) |
 | `make linux` | Linux |
-| `make windows` | [Windows (x86-64)](#windows-cross-compilation) |
+| `make windows` | [Windows (x86-64)](#windows) |
 
-### Windows cross-compilation
-Building for Windows from Linux requires the MinGW-w64 x86-64 toolchain, `pkg-config`, and Windows builds of SDL2 and FreeType.
+### Windows
 
-By default, the build system expects the Windows dependencies in `win64-deps/` at the root of the repository. These dependencies must be supplied separately:
+Building for Windows requires MinGW-w64, GNU Make, pkg-config, curl, tar, sha256sum, and a POSIX shell environment.
 
-```text
-win64-deps/
-├── bin/
-│   └── SDL2.dll
-├── include/
-└── lib/
-│   └── pkgconfig/
-│       ├── sdl2.pc
-│       └── freetype2.pc
+Build the required dependencies (SDL2 and FreeType):
+
+```sh
+./scripts/build-windows-deps.sh
 ```
 
-The pkg-config files must reference the correct Windows dependency paths.
+The script automatically downloads, verifies, builds, and installs dependencies into `win64-deps/`. Existing installations are reused unless `FORCE=1` is specified.
 
-To build:
+Build the engine:
 
 ```sh
 make windows
 ```
 
-To use a different dependency directory:
-
-```sh
-make windows WINDOWS_DEPS=/path/to/dependencies
-```
-
-The compiler prefix can also be overridden using `CROSS_COMPILE`.
+The dependency directory (`WINDOWS_DEPS`), compiler prefix (`CROSS_COMPILE`), and parallel build jobs (`JOBS`) can be overridden through environment variables.
 
 Fontconfig is disabled by default for Windows builds. `SDL2.dll` must accompany the executable at runtime.
 
