@@ -2,7 +2,9 @@
 
 #include "dat.h"
 #include <string.h>
+
 static unsigned be16(const uint8_t *p) { return ((unsigned)p[0]<<8)|p[1]; }
+
 dat_result dat_open(tl_dat *d,const uint8_t *data,size_t size) {
     size_t code;
     if (!d) return DAT_INVALID;
@@ -16,6 +18,7 @@ dat_result dat_open(tl_dat *d,const uint8_t *data,size_t size) {
     memcpy(d->version,data+code-8,8);
     return DAT_OK;
 }
+
 dat_result dat_label(const tl_dat *d,size_t index,size_t *offset) {
     size_t rel;
     if(!d || !d->data || !offset || index>=d->labels) return DAT_INVALID;
@@ -23,10 +26,12 @@ dat_result dat_label(const tl_dat *d,size_t index,size_t *offset) {
     if(rel>d->size-d->code) return DAT_INVALID;
     *offset=d->code+rel; return DAT_OK;
 }
+
 dat_result dat_seek(tl_dat *d,size_t offset) {
     if(!d || !d->data || offset<d->code || offset>d->size) return DAT_INVALID;
     d->pc=offset; return DAT_OK;
 }
+
 dat_result dat_next(tl_dat *d,tl_instruction *i) {
     size_t p,n; uint8_t op;
     if(!d || !d->data || !i || d->pc<d->code || d->pc>d->size) return DAT_INVALID;
@@ -38,4 +43,28 @@ dat_result dat_next(tl_dat *d,tl_instruction *i) {
     if(n>d->size-p) return DAT_TRUNCATED;
     i->opcode=op; i->payload=d->data+p; i->length=n; i->offset=d->pc; i->next=p+n;
     d->pc=i->next; return DAT_OK;
+}
+
+dat_result dat_validate_offset(const tl_dat *d, size_t offset)
+{
+    tl_dat scan;
+    tl_instruction i;
+    dat_result result;
+
+    if (!d || !d->data || offset < d->code || offset >= d->size) return DAT_INVALID;
+
+    scan = *d;
+    scan.pc = scan.code;
+
+    while (scan.pc <= offset) {
+        result = dat_next(&scan, &i);
+
+        if (result != DAT_OK) return result;
+
+        if (i.offset == offset) return DAT_OK;
+
+        if (i.next > offset) return DAT_INVALID;
+    }
+
+    return DAT_INVALID;
 }

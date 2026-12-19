@@ -12,4 +12,5 @@ dat_result dat_open(tl_dat *d, const uint8_t *data, size_t size);
 dat_result dat_label(const tl_dat *d, size_t index, size_t *offset);
 dat_result dat_seek(tl_dat *d, size_t offset);
 dat_result dat_next(tl_dat *d, tl_instruction *i);
+dat_result dat_validate_offset(const tl_dat *d, size_t offset);
 #endif

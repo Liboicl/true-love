@@ -146,6 +146,28 @@ static int vm_change_script(tl_vm *v, const char *name)
     return 0;
 }
 
+static int vm_validate_checkpoint(const tl_dat *d,
+                                  size_t checkpoint)
+{
+    tl_dat scan;
+    tl_instruction i;
+
+    /* Zero indicates no checkpoint. */
+    if (checkpoint == 0) return 0;
+
+    if (dat_validate_offset(d, checkpoint) != DAT_OK) return -1;
+
+    scan = *d;
+
+    if (dat_seek(&scan, checkpoint) != DAT_OK) return -1;
+
+    if (dat_next(&scan, &i) != DAT_OK) return -1;
+
+    if (i.opcode != 0x14 || i.length != 0) return -1;
+
+    return 0;
+}
+
 static int vm_menu_release(tl_vm *v,
                            int button, int x, int y)
 {
@@ -899,6 +921,22 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 					goto failed;
 				}
 
+				size_t checkpoint = s.script_context
+					? s.secondary_checkpoint
+					: s.primary_checkpoint;
+
+				if (vm_validate_checkpoint(&v->script, checkpoint) != 0) {
+					tl_log(TL_LOG_ERROR,
+						   "[SAVE] Invalid checkpoint: %s @ %04zx\n",
+						   name, checkpoint);
+
+					v->error = "Invalid saved checkpoint; save may "
+							   "belong to a different language or "
+							   "game version";
+
+					goto failed;
+				}
+
 				v->return_depth = 0;
 
 				v->input_waiting = 0;
@@ -983,9 +1021,24 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 				: v->primary_checkpoint;
 
 			if (checkpoint != 0) {
+				if (dat_validate_offset(&v->script,
+										checkpoint) != DAT_OK) {
+					tl_log(TL_LOG_ERROR,
+						   "[SAVE] Invalid checkpoint: %s @ %04zx\n",
+						   v->script_context
+							   ? v->secondary_script
+							   : v->primary_script,
+						   checkpoint);
+
+					v->error = "Invalid saved checkpoint; save may "
+							   "belong to a different language or "
+							   "game version";
+					goto failed;
+				}
+
 				v->return_depth = 0;
 
-				if (dat_seek(&v->script, checkpoint) != DAT_OK) goto failed;
+				if (vm_validate_checkpoint(&v->script, checkpoint) != 0) goto failed;
 			}
 
 			break;
@@ -2299,6 +2352,19 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 				goto failed;
 			}
 
+			if (dat_validate_offset(&v->script,
+									v->continuation_pc) != DAT_OK) {
+				tl_log(TL_LOG_ERROR,
+					   "[VM] Invalid continuation: %s @ %04zx\n",
+					   name, (size_t)v->continuation_pc);
+
+				v->error = "Invalid script continuation; save may "
+						   "belong to a different language or "
+						   "game version";
+
+				goto failed;
+			}
+
 			if (dat_seek(&v->script, v->continuation_pc) != DAT_OK) {
 				v->error = "Invalid script continuation";
 				goto failed;
@@ -2718,7 +2784,21 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 		default: goto unsupported;
  }
  return VM_OK;
- unsupported:v->script.pc=i->offset;return VM_UNSUPPORTED;
+
+	unsupported:
+		tl_log(TL_LOG_ERROR,
+			   "[VM] Unsupported opcode or operand: %02x %zu",
+			   (unsigned)i->opcode, (size_t)n);
+
+		for (size_t j = 0; j < n; j++){
+			tl_log(TL_LOG_ERROR, " %02x", (unsigned)p[j]);
+		}
+
+		tl_log(TL_LOG_ERROR, " at offset %06zx\n", (size_t)i->offset);
+
+		v->script.pc = i->offset;
+		return VM_UNSUPPORTED;
+
  malformed:v->error="unexpected payload length or format";
  failed:v->script.pc=i->offset;if(!v->error)v->error="graphics operation failed";return VM_ERROR;
 }
