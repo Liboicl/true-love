@@ -14,6 +14,14 @@ PKG_CONFIG := env PKG_CONFIG_PATH= \
     PKG_CONFIG_LIBDIR="$(WINDOWS_DEPS)/lib/pkgconfig" \
     pkg-config
 
+FONT_SYSTEM_SOURCE := font_system_windows.c
+
 include mk/desktop.mk
 
+LDLIBS += -ladvapi32
+
 RUNTIME_DLLS := $(WINDOWS_DEPS)/bin/SDL2.dll
+
+ifeq ($(CONFIG),debug)
+    LDFLAGS += -mconsole
+endif
