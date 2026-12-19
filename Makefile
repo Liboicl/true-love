@@ -36,9 +36,13 @@ DEPS := $(OBJECTS:.o=.d)
 
 BINARY := $(BUILD_DIR)/$(TARGET)$(EXEEXT)
 
-.PHONY: all release debug sanitize clean run windows linux
+ifeq ($(PLATFORM),switch)
+    NRO := $(BUILD_DIR)/$(TARGET).nro
+endif
 
-all: $(BINARY) $(addprefix $(BUILD_DIR)/,$(notdir $(RUNTIME_DLLS)))
+.PHONY: all release debug sanitize clean run windows linux switch
+
+all: $(BINARY) $(addprefix $(BUILD_DIR)/,$(notdir $(RUNTIME_DLLS))) $(NRO)
 
 $(BUILD_DIR)/%.dll: $(WINDOWS_DEPS)/bin/%.dll
 	@mkdir -p $(dir $@)
@@ -55,11 +59,20 @@ sanitize:
 
 linux:
 	$(MAKE) PLATFORM=linux all
+
 windows:
 	$(MAKE) PLATFORM=windows all
 
+switch:
+	$(MAKE) PLATFORM=switch all
+
 $(BINARY): $(OBJECTS)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
+ifeq ($(PLATFORM),switch)
+$(NRO): $(BINARY)
+	$(ELF2NRO) $< $@
+endif
 
 $(BUILD_DIR)/%.o: %.c Makefile $(wildcard mk/*.mk)
 	@mkdir -p $(dir $@)

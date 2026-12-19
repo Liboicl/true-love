@@ -167,6 +167,8 @@ int main(int argc, char **argv)
 	if (options_result != 0) return options_result < 0 ? 1 : 0;
 		
 	log_set_level(opt.verbosity);
+	
+	SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
 
 	char scripts_path[TL_PATH_CAPACITY];
 	char images_path[TL_PATH_CAPACITY];

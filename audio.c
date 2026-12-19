@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include "audio.h"
+#include "log.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -94,8 +95,12 @@ int audio_open(tl_audio *a, archive *effects)
 
     a->effects = effects;
 
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0)
-        return -1;
+	if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
+		tl_log(TL_LOG_WARNING,
+			   "Audio initialization failed: %s\n",
+			   SDL_GetError());
+		return -1;
+	}
 
     desired.freq = 44100;
     desired.format = AUDIO_S16SYS;
@@ -107,8 +112,12 @@ int audio_open(tl_audio *a, archive *effects)
     a->device = SDL_OpenAudioDevice(
         NULL, 0, &desired, &a->spec, 0);
 
-    if (!a->device)
-        return -1;
+	if (!a->device) {
+		tl_log(TL_LOG_WARNING,
+			   "Unable to open audio device: %s\n",
+			   SDL_GetError());
+		return -1;
+	}
 
     SDL_PauseAudioDevice(a->device, 0);
 
