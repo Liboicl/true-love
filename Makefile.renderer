@@ -1,6 +1,0 @@
-CC ?= cc
-CFLAGS ?= -O2 -std=c99 -Wall -Wextra -Wpedantic
-SDL_CFLAGS := $(shell pkg-config --cflags sdl2)
-SDL_LIBS := $(shell pkg-config --libs sdl2)
-renderer_test: renderer.c renderer_test.c archive.c mrs.c renderer.h archive.h mrs.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(SDL_CFLAGS) $(LDFLAGS) -o $@ renderer.c renderer_test.c archive.c mrs.c $(SDL_LIBS) $(LDLIBS)

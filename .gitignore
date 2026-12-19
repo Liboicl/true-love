@@ -15,6 +15,10 @@
 /vm_test
 /vm_run
 
+# devtools
+/*_test.c
+/*_dump.c
+
 # Original game resources
 /truelove/
 /font.ttf
