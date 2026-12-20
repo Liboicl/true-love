@@ -24,7 +24,7 @@ static void font_inspect(FT_Library library, const char *path)
 		for (long i = 0; i < count; i++) {
 			if (FT_New_Face(library, path, i, &face)) continue;
 
-			printf("  Face %ld: %s (%s), scalable=%d\n",
+			 tl_log(TL_LOG_DEBUG, "  Face %ld: %s (%s), scalable=%d\n",
 				   i,
 				   face->family_name,
 				   face->style_name,
@@ -33,7 +33,7 @@ static void font_inspect(FT_Library library, const char *path)
 			for (int j = 0; j < face->num_fixed_sizes; j++) {
 				FT_Bitmap_Size *s = &face->available_sizes[j];
 
-				printf("    Strike %d: width=%d height=%d "
+				 tl_log(TL_LOG_DEBUG, "    Strike %d: width=%d height=%d "
 					   "x_ppem=%.2f y_ppem=%.2f\n",
 					   j,
 					   s->width,

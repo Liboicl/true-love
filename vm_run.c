@@ -52,7 +52,11 @@ static int parse_options(tl_options *opt,
         .soundfont = "soundfont.sf2",
         .save_path = NULL,
         .font_dir = "fonts",
-        .verbosity = TL_LOG_INFO,
+	#if defined(__SWITCH__) && defined(TL_DEBUG)
+		.verbosity = TL_LOG_TRACE,
+	#else
+		.verbosity = TL_LOG_INFO,
+	#endif
     };
 
     for (int i = 1; i < argc; i++) {
@@ -133,8 +137,179 @@ static int parse_options(tl_options *opt,
     return 0;
 }
 
+#define TL_CONTROLLER_DEADZONE 16000
+#define TL_CONTROLLER_REPEAT_DELAY 350
+#define TL_CONTROLLER_REPEAT_RATE 100
+#define TL_CONTROLLER_CONFIRM_RATE 100
+
+typedef struct {
+    SDL_GameController *device;
+
+    int direction;
+    int confirm_down;
+    int cancel_down;
+    int scale_down;
+    int fullscreen_down;
+
+    uint32_t direction_next;
+    uint32_t confirm_next;
+} tl_controller;
+
+static void controller_connect(tl_controller *c)
+{
+    if (c->device) {
+        if (SDL_GameControllerGetAttached(c->device)) return;
+
+        SDL_GameControllerClose(c->device);
+        memset(c, 0, sizeof *c);
+    }
+
+    for (int i = 0; i < SDL_NumJoysticks(); i++) {
+        if (!SDL_IsGameController(i)) continue;
+
+        c->device = SDL_GameControllerOpen(i);
+
+        if (c->device) {
+            c->direction = -1;
+
+            tl_log(TL_LOG_INFO, "Controller connected: %s\n",
+				SDL_GameControllerName(c->device));
+
+            return;
+        }
+    }
+}
+
+static int controller_direction(SDL_GameController *c)
+{
+    if (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_DPAD_UP)) return TL_NAV_UP;
+
+    if (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_DPAD_DOWN)) return TL_NAV_DOWN;
+
+    if (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_DPAD_LEFT)) return TL_NAV_LEFT;
+
+    if (SDL_GameControllerGetButton(c, SDL_CONTROLLER_BUTTON_DPAD_RIGHT))return TL_NAV_RIGHT;
+
+    int x = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTX);
+
+    int y = SDL_GameControllerGetAxis(c, SDL_CONTROLLER_AXIS_LEFTY);
+
+    if (abs(x) < TL_CONTROLLER_DEADZONE && abs(y) < TL_CONTROLLER_DEADZONE) return -1;
+
+    if (abs(x) > abs(y)) return x < 0 ? TL_NAV_LEFT : TL_NAV_RIGHT;
+
+    return y < 0 ? TL_NAV_UP : TL_NAV_DOWN;
+}
+
+static int controller_update(tl_controller *c, tl_vm *v, uint32_t now, tl_renderer *renderer)
+{
+    controller_connect(c);
+
+    if (!c->device) return 0;
+
+    int direction = controller_direction(c->device);
+
+    if (direction != c->direction) {
+        c->direction = direction;
+
+        if (direction >= 0) {
+            vm_navigate(v, (tl_direction)direction);
+
+            c->direction_next = now + TL_CONTROLLER_REPEAT_DELAY;
+        }
+
+    } else if (direction >= 0 && SDL_TICKS_PASSED(now, c->direction_next)) {
+
+        vm_navigate(v, (tl_direction)direction);
+
+        c->direction_next = now + TL_CONTROLLER_REPEAT_RATE;
+    }
+
+#ifdef __SWITCH__
+    const SDL_GameControllerButton confirm_button =
+        SDL_CONTROLLER_BUTTON_B;
+
+    const SDL_GameControllerButton cancel_button =
+        SDL_CONTROLLER_BUTTON_A;
+#else
+    const SDL_GameControllerButton confirm_button =
+        SDL_CONTROLLER_BUTTON_A;
+
+    const SDL_GameControllerButton cancel_button =
+        SDL_CONTROLLER_BUTTON_B;
+#endif
+
+    int confirm = SDL_GameControllerGetButton(c->device, confirm_button);
+
+    int cancel = SDL_GameControllerGetButton(c->device, cancel_button);
+
+    int scale = SDL_GameControllerGetButton(
+    c->device, SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+
+	if (scale && !c->scale_down) renderer_cycle_scale(renderer);
+
+	c->scale_down = scale;
+
+	#if !defined(__SWITCH__)
+		int fullscreen = SDL_GameControllerGetButton(c->device, SDL_CONTROLLER_BUTTON_LEFTSTICK);
+
+		if (fullscreen && !c->fullscreen_down) {
+			if (renderer_fullscreen(renderer) < 0){
+				tl_log(TL_LOG_ERROR, "Fullscreen toggle failed: %s\n", SDL_GetError());
+			}
+		}
+
+		c->fullscreen_down = fullscreen;
+	#endif
+
+	v->confirm_down |= confirm;
+	v->cancel_down |= cancel;
+
+    if (confirm && !c->confirm_down) {
+        c->confirm_next = now + TL_CONTROLLER_REPEAT_DELAY;
+
+        if (vm_confirm(v) < 0) return -1;
+
+    } else if (confirm &&
+               !v->menu_active &&
+               !v->menu_polling &&
+               SDL_TICKS_PASSED(now, c->confirm_next)) {
+
+        c->confirm_next = now + TL_CONTROLLER_CONFIRM_RATE;
+
+        if (vm_confirm(v) < 0) return -1;
+    }
+
+    if (cancel && !c->cancel_down) {
+        if (vm_cancel(v) < 0) return -1;
+    }
+
+    c->confirm_down = confirm;
+    c->cancel_down = cancel;
+
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+#if defined(__SWITCH__) && defined(TL_DEBUG)
+    char log_path[1024];
+    const char *slash = argc > 0 && argv[0]
+        ? strrchr(argv[0], '/') : NULL;
+
+    if (slash) {
+        snprintf(log_path, sizeof log_path,
+                 "%.*s/truelove-debug.log",
+                 (int)(slash - argv[0]), argv[0]);
+    } else {
+        snprintf(log_path, sizeof log_path,
+                 "truelove-debug.log");
+    }
+
+    if (freopen(log_path, "w", stderr))
+        setvbuf(stdout, NULL, _IOLBF, 0);
+#endif
+
     static tl_graphics g;
     static tl_vm v;
 
@@ -148,8 +323,6 @@ int main(int argc, char **argv)
 
     uint8_t *data = NULL;
     size_t size, k;
-
-    unsigned steps = 0;
     uint32_t now;
 
     int ret = 1;
@@ -159,6 +332,8 @@ int main(int argc, char **argv)
 
     vm_result r;
     SDL_Event event;
+    tl_controller controller = {0};
+	int controller_ready = 0;
 
 	tl_options opt;
 
@@ -290,26 +465,46 @@ int main(int argc, char **argv)
 	}
     renderer_ready = 1;
 
-    while (running) {
+	if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) == 0) {
+		controller_ready = 1;
+		controller_connect(&controller);
+	} else {
+		tl_log(TL_LOG_WARNING,
+			   "Controller initialization failed: %s\n",
+			   SDL_GetError());
+	}
 
+    while (running) {
         /* Process window and keyboard events. */
         while (SDL_PollEvent(&event)) {
 			if (event.type == SDL_MOUSEBUTTONUP && !halted) {
+				int x = event.motion.x;
+				int y = event.motion.y;
+
+				renderer_mouse_position(&renderer, &x, &y);
 				if (vm_mouse_release(&v,
 									 event.button.button,
-									 event.button.x,
-									 event.button.y) < 0) {
+									 x,
+									 y) < 0) {
 					tl_log(TL_LOG_WARNING, "Invalid input destination\n");
 					halted = 1;
 				}
 			}
 			
 			if (event.type == SDL_MOUSEMOTION && !halted) {
-				vm_mouse_motion(&v, event.motion.x, event.motion.y);
+				int x = event.motion.x;
+				int y = event.motion.y;
+
+				renderer_mouse_position(&renderer, &x, &y);
+				vm_mouse_motion(&v, x, y);
 			}
 			
 			if (event.type == SDL_MOUSEBUTTONDOWN && !halted) {
-				vm_mouse_down(&v, event.button.button, event.button.x, event.button.y);
+				int x = event.motion.x;
+				int y = event.motion.y;
+
+				renderer_mouse_position(&renderer, &x, &y);
+				vm_mouse_down(&v, event.button.button, x, y);
 			}
 			
             if (event.type == SDL_QUIT) running = 0;
@@ -330,12 +525,51 @@ int main(int argc, char **argv)
 					case SDLK_RETURN:
 					case SDLK_KP_ENTER:
 					case SDLK_SPACE:
-						if (!halted && vm_confirm(&v) < 0) {
+						if (!halted &&
+							(!event.key.repeat || (!v.menu_active && !v.menu_polling)) &&
+							vm_confirm(&v) < 0) {
 							tl_log(TL_LOG_ERROR,
 								   "Invalid keyboard input destination\n");
 							ret = 1;
 							halted = 1;
 						}
+						break;
+
+					case SDLK_BACKSPACE:
+						if (!halted && !event.key.repeat &&
+							vm_cancel(&v) < 0) {
+							tl_log(TL_LOG_ERROR,
+								   "Invalid cancel destination\n");
+							ret = 1;
+							halted = 1;
+						}
+						break;
+					case SDLK_UP:
+						if (!halted) vm_navigate(&v, TL_NAV_UP);
+						break;
+
+					case SDLK_DOWN:
+						if (!halted) vm_navigate(&v, TL_NAV_DOWN);
+						break;
+
+					case SDLK_LEFT:
+						if (!halted) vm_navigate(&v, TL_NAV_LEFT);
+						break;
+
+					case SDLK_RIGHT:
+						if (!halted) vm_navigate(&v, TL_NAV_RIGHT);
+						break;
+
+					case SDL_WINDOWEVENT:
+						if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+							event.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) {
+							renderer_set_scale(&renderer, renderer.scale_mode);
+						}
+						break;
+
+					case SDLK_F10:
+						if (!event.key.repeat)
+							renderer_cycle_scale(&renderer);
 						break;
 
 					default:
@@ -347,6 +581,26 @@ int main(int argc, char **argv)
         if (!running) break;
 
         now = SDL_GetTicks();
+
+		const Uint8 *keys = SDL_GetKeyboardState(NULL);
+
+		v.confirm_down =
+			keys[SDL_SCANCODE_RETURN] ||
+			keys[SDL_SCANCODE_KP_ENTER] ||
+			keys[SDL_SCANCODE_SPACE] ||
+			keys[SDL_SCANCODE_ESCAPE];
+
+		v.cancel_down = keys[SDL_SCANCODE_BACKSPACE];
+
+		if (controller_ready && !halted) {
+			if (controller_update(&controller, &v, now, &renderer) < 0) {
+				tl_log(TL_LOG_ERROR,
+					   "Invalid controller input destination\n");
+
+				ret = 1;
+				halted = 1;
+			}
+		}
 
         /* Execute instructions until the VM needs to wait. */
         for (unsigned budget = 0;
@@ -364,8 +618,6 @@ int main(int argc, char **argv)
 				running = 0;
 				break;
 			}
-
-            steps++;
 
 			if (log_enabled(TL_LOG_TRACE)) {
 				tl_log(TL_LOG_TRACE,
@@ -416,8 +668,11 @@ int main(int argc, char **argv)
     }
 
 done:
-    if (renderer_ready)
-        renderer_close(&renderer);
+    if (controller.device) SDL_GameControllerClose(controller.device);
+
+    if (controller_ready) SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
+
+    if (renderer_ready) renderer_close(&renderer);
 
     vm_close(&v);
     graphics_close(&g);

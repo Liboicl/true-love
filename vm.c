@@ -117,6 +117,9 @@ static int vm_change_script(tl_vm *v, const char *name)
     size_t len = strlen(name);
     tl_dat parsed;
 
+	v->menu_polling = 0;
+	v->menu_poll_button = 0;
+
     if (!v->scripts || len == 0 || len > 8) return -1;
 
     snprintf(filename, sizeof filename, "%s.DAT", name);
@@ -168,11 +171,29 @@ static int vm_validate_checkpoint(const tl_dat *d,
     return 0;
 }
 
-static int vm_menu_release(tl_vm *v,
-                           int button, int x, int y)
+static int vm_menu_activate(tl_vm *v, uint16_t label)
+{
+    size_t target;
+
+    if (dat_label(&v->script, label, &target) != DAT_OK) return -1;
+
+    if (dat_seek(&v->script, target) != DAT_OK) return -1;
+
+    vm_menu_highlight(v, v->menu_selected);
+
+    v->menu_selected = 0xffff;
+    v->menu_pressed = 0xffff;
+    v->menu_mouse_down = 0;
+    v->menu_active = 0;
+
+    return 1;
+}
+
+static int vm_menu_release(tl_vm *v, int button, int x, int y)
 {
     uint16_t label;
-    size_t target;
+
+    v->menu_move_pending = 0;
 
     if (button == 1) {
         if (!v->menu_mouse_down) return 0;
@@ -193,21 +214,7 @@ static int vm_menu_release(tl_vm *v,
         return 0;
     }
 
-    if (dat_label(&v->script, label, &target) != DAT_OK) return -1;
-
-    if (dat_seek(&v->script, target) != DAT_OK) return -1;
-
-    vm_menu_highlight(v, v->menu_selected);
-
-    v->menu_selected = 0xffff;
-    v->menu_pressed = 0xffff;
-    v->menu_mouse_down = 0;
-    v->menu_active = 0;
-
-    v->mouse_x = x;
-    v->mouse_y = y;
-
-    return 1;
+    return vm_menu_activate(v, label);
 }
 
 static int vm_input_release(tl_vm *v, int button)
@@ -241,6 +248,9 @@ static int vm_input_release(tl_vm *v, int button)
 
 int vm_mouse_release(tl_vm *v, int button, int x, int y)
 {
+	v->menu_move_pending = 0;
+	v->pointer_input = 1;
+
     tl_log(TL_LOG_DEBUG,
            "Mouse release: button=%d x=%d y=%d menu=%d input=%d\n",
            button, x, y,
@@ -257,13 +267,6 @@ int vm_mouse_release(tl_vm *v, int button, int x, int y)
     if (v->menu_active) return vm_menu_release(v, button, x, y);
 
     return vm_input_release(v, button);
-}
-
-int vm_confirm(tl_vm *v)
-{
-    if (v->menu_active) return 0;
-
-    return vm_input_release(v, 1);
 }
 
 static void vm_menu_parse(tl_menu_entry *entry,
@@ -380,11 +383,290 @@ static void vm_menu_highlight(tl_vm *v,
                       0x0f);
 }
 
+static uint16_t vm_menu_first_enabled(const tl_vm *v)
+{
+    for (unsigned i = 0; i < v->menu_count; i++) {
+        if (vm_menu_enabled(v, &v->menu_entries[i])) return i;
+    }
+
+    return 0xffff;
+}
+
+static const char *vm_menu_script(const tl_vm *v)
+{
+    return v->script_context ? v->secondary_script : v->primary_script;
+}
+
+static uint64_t vm_menu_layout(const tl_vm *v)
+{
+    uint64_t hash = UINT64_C(14695981039346656037);
+
+    hash ^= v->menu_count;
+    hash *= UINT64_C(1099511628211);
+
+    hash ^= v->auxiliary_mode;
+    hash *= UINT64_C(1099511628211);
+
+    for (unsigned i = 0; i < v->menu_count; i++) {
+        const tl_menu_entry *e = &v->menu_entries[i];
+
+        const int bounds[] = {
+            e->left,
+            e->top,
+            e->right,
+            e->bottom
+        };
+
+        for (unsigned j = 0; j < 4; j++) {
+            hash ^= (uint32_t)bounds[j];
+            hash *= UINT64_C(1099511628211);
+        }
+    }
+
+    return hash;
+}
+
+static void vm_menu_remember(tl_vm *v)
+{
+    if (v->pointer_input ||
+        v->menu_selected >= v->menu_count ||
+        !vm_menu_enabled(v,
+            &v->menu_entries[v->menu_selected]))
+        return;
+
+    uint64_t layout = vm_menu_layout(v);
+    const char *script = vm_menu_script(v);
+
+    tl_menu_history_entry *entry = NULL;
+
+    for (unsigned i = 0; i < TL_MENU_HISTORY_SIZE; i++) {
+        tl_menu_history_entry *e = &v->menu_history[i];
+
+        if (e->valid &&
+            e->layout == layout &&
+            strcmp(e->script, script) == 0) {
+            entry = e;
+            break;
+        }
+    }
+
+    if (!entry) {
+        entry = &v->menu_history[v->menu_history_next];
+
+        v->menu_history_next =
+            (v->menu_history_next + 1) %
+            TL_MENU_HISTORY_SIZE;
+    }
+
+    memcpy(entry->script, script, sizeof entry->script);
+
+    entry->layout = layout;
+    entry->selected = v->menu_selected;
+    entry->valid = 1;
+}
+
+static uint16_t vm_menu_restore(const tl_vm *v)
+{
+    uint64_t layout = vm_menu_layout(v);
+    const char *script = vm_menu_script(v);
+
+    for (unsigned i = 0; i < TL_MENU_HISTORY_SIZE; i++) {
+        const tl_menu_history_entry *e =
+            &v->menu_history[i];
+
+        if (e->valid &&
+            e->layout == layout &&
+            strcmp(e->script, script) == 0 &&
+            e->selected < v->menu_count &&
+            vm_menu_enabled(v, &v->menu_entries[e->selected])) {
+
+            return e->selected;
+        }
+    }
+
+    return vm_menu_first_enabled(v);
+}
+
+void vm_navigate(tl_vm *v, tl_direction direction)
+{
+    unsigned best = 0xffff;
+    int64_t best_score = INT64_MAX;
+
+	int was_pointer = v->pointer_input;
+	v->pointer_input = 0;
+
+	if ((!v->menu_active && !v->menu_polling) || v->menu_mouse_down) return;
+
+    unsigned current = v->menu_selected;
+
+	if (was_pointer) {
+		unsigned restored = vm_menu_restore(v);
+
+		if (restored < v->menu_count) {
+			if (v->menu_active) {
+				vm_menu_highlight(v, current);
+				vm_menu_highlight(v, restored);
+			}
+
+			v->menu_selected = restored;
+			current = restored;
+		}
+	}
+
+    /* Select the first enabled entry if none is selected. */
+	if (current >= v->menu_count ||
+		!vm_menu_enabled(v, &v->menu_entries[current])) {
+
+		best = vm_menu_first_enabled(v);
+
+	} else {
+        const tl_menu_entry *origin = &v->menu_entries[current];
+
+        int cx = (origin->left + origin->right) / 2;
+        int cy = (origin->top + origin->bottom) / 2;
+
+        for (unsigned i = 0; i < v->menu_count; i++) {
+            const tl_menu_entry *e = &v->menu_entries[i];
+
+            if (i == current || !vm_menu_enabled(v, e)) continue;
+
+            int x = (e->left + e->right) / 2;
+            int y = (e->top + e->bottom) / 2;
+
+            int dx = x - cx;
+            int dy = y - cy;
+
+            int forward;
+            int sideways;
+
+            switch (direction) {
+                case TL_NAV_UP:
+                    forward = -dy;
+                    sideways = dx;
+                    break;
+
+                case TL_NAV_DOWN:
+                    forward = dy;
+                    sideways = dx;
+                    break;
+
+                case TL_NAV_LEFT:
+                    forward = -dx;
+                    sideways = dy;
+                    break;
+
+                case TL_NAV_RIGHT:
+                    forward = dx;
+                    sideways = dy;
+                    break;
+
+                default:
+                    return;
+            }
+
+            if (forward <= 0) continue;
+
+            int64_t score =
+                (int64_t)forward * forward +
+                (int64_t)sideways * sideways * 4;
+
+            if (score < best_score) {
+                best_score = score;
+                best = i;
+            }
+        }
+    }
+
+	if (best == 0xffff || best == current) {
+		if (!was_pointer || !v->menu_polling || current >= v->menu_count) return;
+
+		best = current;
+	}
+
+	if (v->menu_polling) {
+		const tl_menu_entry *e = &v->menu_entries[best];
+
+		v->menu_selected = best;
+
+		v->menu_selected = best;
+		vm_menu_remember(v);
+
+		/* Queue the destination. */
+		v->menu_move_x = (e->left + e->right) / 2;
+		v->menu_move_y = (e->top + e->bottom) / 2;
+		v->menu_move_pending = 1;
+
+		/* Leave the current selectable region first. */
+		v->mouse_x = 0;
+		v->mouse_y = 0;
+
+		return;
+	}
+
+	vm_menu_highlight(v, current);
+
+	v->menu_selected = best;
+
+	vm_menu_highlight(v, best);
+	vm_menu_remember(v);
+}
+
+int vm_confirm(tl_vm *v)
+{
+    v->pointer_input = 0;
+
+    if (v->menu_polling && !v->menu_active) {
+        v->menu_poll_button = 1;
+        return 1;
+    }
+
+    if (v->menu_active) {
+        if (v->menu_mouse_down) return 0;
+
+        if (v->menu_selected >= v->menu_count ||
+            !vm_menu_enabled(
+                v, &v->menu_entries[v->menu_selected])) {
+
+            vm_navigate(v, TL_NAV_DOWN);
+            return 0;
+        }
+
+        vm_menu_remember(v);
+
+        return vm_menu_activate(
+            v,
+            v->menu_entries[
+                v->menu_selected
+            ].destination_label
+        );
+    }
+
+    return vm_input_release(v, 1);
+}
+
+int vm_cancel(tl_vm *v)
+{
+    v->pointer_input = 0;
+
+    if (v->menu_polling && !v->menu_active) {
+        v->menu_poll_button = 3;
+        return 1;
+    }
+
+    if (v->menu_active) {
+        vm_menu_remember(v);
+        return vm_menu_activate(v, v->menu_right_label);
+    }
+
+    return vm_input_release(v, 3);
+}
+
 void vm_mouse_motion(tl_vm *v, int x, int y){
     uint16_t selected = 0xffff;
 
     v->mouse_x = x;
     v->mouse_y = y;
+    v->pointer_input = 1;
 
     if (!v->menu_active) return;
 
@@ -406,8 +688,10 @@ void vm_mouse_motion(tl_vm *v, int x, int y){
 
 void vm_mouse_down(tl_vm *v, int button, int x, int y)
 {
+	v->menu_move_pending = 0;
     v->mouse_x = x;
     v->mouse_y = y;
+    v->pointer_input = 1;
 
     if (button == 1)
         v->mouse_left_down = 1;
@@ -947,6 +1231,9 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 
 				v->wait_duration = 0;
 				v->wait_blocking = 0;
+
+				memset(v->menu_history, 0, sizeof v->menu_history);
+				v->menu_history_next = 0;
 
 				for (unsigned j = 0; j < TL_TEXT_WINDOWS; j++) {
 					v->windows[j].visible = 0;
@@ -2632,6 +2919,9 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 		}
 			
 		case 0xa6:
+			v->menu_polling = 0;
+			v->menu_poll_button = 0;
+
 			if (n != 4) goto malformed;
 
 			v->window_skin_slot = 0;
@@ -2699,42 +2989,100 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 				v->menu_right_label,
 				p[6]);
 
-			if (v->auxiliary_mode & 4) {
-				/* Persistent interactive menu. */
+				if (v->auxiliary_mode & 4) {
+					/* Persistent interactive menu. */
 
-				if (vm_menu_load(v, be(p + 4), p[6]) != 0) goto malformed;
+					v->menu_polling = 0;
+					v->menu_poll_button = 0;
+					v->menu_move_pending = 0;
 
-				v->menu_active = 1;
-				tl_log(TL_LOG_DEBUG, "AD: entering persistent menu\n");
+					if (vm_menu_load(v, be(p + 4), p[6]) != 0)
+						goto malformed;
 
-				vm_mouse_motion(v, v->mouse_x, v->mouse_y);
+					v->menu_active = 1;
 
-				break;
-			}
+					tl_log(TL_LOG_DEBUG,
+						   "AD: entering persistent menu\n");
 
-			/* Nonblocking input polling. */
+					if (!v->pointer_input) {
+						v->menu_selected = vm_menu_restore(v);
+						vm_menu_highlight(v, v->menu_selected);
 
-			if (v->mouse_x < 0 || v->mouse_x >= TL_WIDTH ||
-				v->mouse_y < 0 || v->mouse_y >= TL_HEIGHT) break;
+					} else {
+						vm_mouse_motion(v, v->mouse_x, v->mouse_y);
+					}
 
-			if (v->mouse_left_down) {
-				label = v->menu_left_label;
+					break;
+				}
 
-			} else if (v->mouse_right_down) {
-				label = v->menu_right_label;
+				/* Nonblocking input polling. */
+				if (v->menu_move_pending == 2) {
+					v->mouse_x = v->menu_move_x;
+					v->mouse_y = v->menu_move_y;
+					v->menu_move_pending = 0;
 
-			} else {
-				if (p[6] == 0) break;
+				} else if (v->menu_move_pending == 1) {
+					v->menu_move_pending = 2;
+				}
 
-				if (vm_menu_load(v, be(p + 4), p[6]) != 0) goto malformed;
+				int was_polling = v->menu_polling;
+				v->menu_polling = 0;
 
-				selected = vm_menu_hit_test(
-					v, v->mouse_x, v->mouse_y);
+				if (p[6] != 0) {
+					if (vm_menu_load(v, be(p + 4), p[6]) != 0) goto malformed;
 
-				if (selected == 0xffff) break;
+					v->menu_polling = 1;
 
-				label = v->menu_entries[selected].destination_label;
-			}
+					/* Restore the previous selection or select the first entry. */
+					if (!was_polling && !v->pointer_input && !v->menu_move_pending) {
+						uint16_t first = vm_menu_restore(v);
+
+						if (first != 0xffff) {
+							const tl_menu_entry *e = &v->menu_entries[first];
+
+							v->mouse_x = (e->left + e->right) / 2;
+							v->mouse_y = (e->top + e->bottom) / 2;
+						}
+					}
+
+					v->menu_selected = vm_menu_hit_test( v, v->mouse_x, v->mouse_y);
+				}
+
+				if (v->mouse_x < 0 || v->mouse_x >= TL_WIDTH ||
+					v->mouse_y < 0 || v->mouse_y >= TL_HEIGHT)
+					break;
+
+				if (v->mouse_left_down ||
+					(v->menu_poll_button == 1 && !v->menu_move_pending) ||
+					(p[6] == 0 && v->confirm_down)) {
+
+					vm_menu_remember(v);
+
+					label = v->menu_left_label;
+
+					v->menu_poll_button = 0;
+					v->menu_polling = 0;
+
+				} else if (v->mouse_right_down ||
+						   (v->menu_poll_button == 3 && !v->menu_move_pending) ||
+						   (p[6] == 0 && v->cancel_down)) {
+
+					vm_menu_remember(v);
+
+					label = v->menu_right_label;
+
+					v->menu_poll_button = 0;
+					v->menu_polling = 0;
+
+				} else {
+					if (p[6] == 0) break;
+
+					selected = v->menu_selected;
+
+					if (selected == 0xffff) break;
+
+					label = v->menu_entries[selected].destination_label;
+				}
 
 			if (dat_label(&v->script, label, &target) != DAT_OK) goto malformed;
 

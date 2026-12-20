@@ -6,7 +6,7 @@ The project aims to preserve compatibility with the original game resources whil
 
 ## Project Status
 
-**Version: 0.1.0-alpha**
+**Version: 0.1.0**
 
 The desktop engine is functional and supports gameplay using both the English and German game resources.
 
@@ -226,19 +226,25 @@ Other compatible SF2 SoundFonts may work, but instrument balance and playback qu
 
 ## Controls
 
-| Input | Action |
-|---|---|
-| Left mouse button | Advance / select |
-| Right mouse button | Go back |
-| Enter | Advance dialogue |
-| Space | Advance dialogue |
-| Escape | Advance dialogue |
-| F11 | Toggle fullscreen |
-| Ctrl+Q | Quit |
+| Mouse/Keyboard | Controller | Action |
+|---|---|---|
+| Left mouse button | A | Advance dialogue / select option |
+| Right mouse button | B | Go back / cancel |
+| Arrow Keys | D-pad / Left Analog Stick | Navigate options |
+| Enter | A | Advance dialogue |
+| Space | A | Advance dialogue |
+| Escape | A | Advance dialogue |
+| F11 | Left Stick Click | Toggle fullscreen |
+| F10 | Right Stick Click | Cycle scaling mode |
+| Ctrl+Q | --- | Quit |
 
 Holding Enter, Space, or Escape repeatedly advances dialogue, matching the behavior observed in the original game.
 
-Menu selection currently requires a mouse.
+### Scaling modes
+
+- **Integer:** Pixel-perfect integer scaling.
+- **Aspect:** Maximize screen usage while preserving the original aspect ratio.
+- **Stretch:** Fill the entire screen regardless of aspect ratio.
 
 ## Command-Line Options
 
@@ -283,7 +289,6 @@ By default, both language versions use the original `SAVE` filename.
 
 - Complete gameplay compatibility testing
 - Improve visual and timing fidelity
-- Add controller navigation
 - Port to other systems
 - Improve portability across desktop platforms
 - Establish automated regression tests

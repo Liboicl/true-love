@@ -14,6 +14,13 @@
 
 typedef enum { VM_OK, VM_END, VM_UNSUPPORTED, VM_ERROR, VM_WAIT } vm_result;
 
+typedef enum {
+    TL_NAV_UP,
+    TL_NAV_DOWN,
+    TL_NAV_LEFT,
+    TL_NAV_RIGHT
+} tl_direction;
+
 #define TL_TEXT_WINDOWS 5
 #define TL_RETURN_STACK_CAPACITY 1024
 #define TL_SETTINGS_COUNT 16
@@ -60,6 +67,15 @@ typedef struct {
     uint8_t condition_type;
     uint16_t condition_index;
 } tl_menu_entry;
+
+#define TL_MENU_HISTORY_SIZE 32
+
+typedef struct {
+    char script[9];
+    uint64_t layout;
+    uint16_t selected;
+    int valid;
+} tl_menu_history_entry;
 
 typedef struct {
 	tl_dat script; 
@@ -136,10 +152,21 @@ typedef struct {
 	
 	int mouse_left_down;
 	int mouse_right_down;
+	int confirm_down;
+	int cancel_down;
 
 	uint16_t menu_left_label;
 	uint16_t menu_right_label;
 	
+	tl_menu_history_entry menu_history[TL_MENU_HISTORY_SIZE];
+	unsigned menu_history_next;
+
+	int menu_polling;
+	int menu_poll_button;
+	int menu_move_pending;
+	int menu_move_x;
+	int menu_move_y;
+
 	tl_font *font;
 	
 	tl_animation animation;
@@ -150,6 +177,8 @@ typedef struct {
 	size_t secondary_checkpoint;
 	
 	uint8_t condition_tables[64][64];
+
+	int pointer_input;
 } tl_vm;
 
 int vm_mouse_release(tl_vm *v, int button, int x, int y);
@@ -158,5 +187,8 @@ void vm_mouse_down(tl_vm *v, int button, int x, int y);
 int vm_open(tl_vm *v,const uint8_t *data,size_t size,tl_graphics *g,archive *images);
 void vm_close(tl_vm *v);
 vm_result vm_step(tl_vm *v,uint32_t now);
+
 int vm_confirm(tl_vm *v);
+int vm_cancel(tl_vm *v);
+void vm_navigate(tl_vm *v, tl_direction direction);
 #endif

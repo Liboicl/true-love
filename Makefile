@@ -21,6 +21,7 @@ CFLAGS += -std=c99 -Wall -Wextra -Wpedantic
 ifeq ($(CONFIG),release)
     CFLAGS += -O2
 else ifeq ($(CONFIG),debug)
+    CPPFLAGS += -DTL_DEBUG
     CFLAGS += -O0 -g3
 else ifeq ($(CONFIG),sanitize)
     CFLAGS += -O1 -g3
