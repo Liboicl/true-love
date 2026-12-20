@@ -144,6 +144,7 @@ typedef struct {
 	tl_menu_entry menu_entries[256];
 
 	unsigned menu_count;
+	uint16_t menu_table_label;
 	uint16_t menu_selected;
 	uint16_t menu_pressed;
 

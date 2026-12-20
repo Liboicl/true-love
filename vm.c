@@ -334,6 +334,7 @@ static int vm_menu_load(tl_vm *v,
     }
 
     v->menu_count = count;
+	v->menu_table_label = label;
     v->menu_selected = 0xffff;
     v->menu_pressed = 0xffff;
     v->menu_mouse_down = 0;
@@ -400,6 +401,9 @@ static const char *vm_menu_script(const tl_vm *v)
 static uint64_t vm_menu_layout(const tl_vm *v)
 {
     uint64_t hash = UINT64_C(14695981039346656037);
+
+    hash ^= v->menu_table_label;
+    hash *= UINT64_C(1099511628211);
 
     hash ^= v->menu_count;
     hash *= UINT64_C(1099511628211);
@@ -585,8 +589,6 @@ void vm_navigate(tl_vm *v, tl_direction direction)
 
 	if (v->menu_polling) {
 		const tl_menu_entry *e = &v->menu_entries[best];
-
-		v->menu_selected = best;
 
 		v->menu_selected = best;
 		vm_menu_remember(v);
@@ -2070,6 +2072,12 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 			int positioned_x = 0;
 			int positioned_y = 0;
 
+			/* Reset menu selection history when dialogue is displayed. */
+			if (!positioned) {
+				memset(v->menu_history, 0, sizeof v->menu_history);
+				v->menu_history_next = 0;
+			}
+
 			if (!v->font) goto failed;
 
 			if (v->current_window >= TL_TEXT_WINDOWS) goto malformed;
@@ -3003,6 +3011,10 @@ vm_result vm_step(tl_vm *v,uint32_t now){
 
 					tl_log(TL_LOG_DEBUG,
 						   "AD: entering persistent menu\n");
+
+					#ifdef __SWITCH__
+						v->pointer_input = 0;
+					#endif
 
 					if (!v->pointer_input) {
 						v->menu_selected = vm_menu_restore(v);
