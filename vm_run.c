@@ -513,8 +513,8 @@ int main(int argc, char **argv)
         /* Process window and keyboard events. */
         while (SDL_PollEvent(&event)) {
 			if (event.type == SDL_MOUSEBUTTONUP && !halted) {
-				int x = event.motion.x;
-				int y = event.motion.y;
+				int x = event.button.x;
+				int y = event.button.y;
 
 				renderer_mouse_position(&renderer, &x, &y);
 				if (vm_mouse_release(&v,
@@ -527,23 +527,33 @@ int main(int argc, char **argv)
 			}
 			
 			if (event.type == SDL_MOUSEMOTION && !halted) {
-				int x = event.motion.x;
-				int y = event.motion.y;
+				int x = event.button.x;
+				int y = event.button.y;
 
 				renderer_mouse_position(&renderer, &x, &y);
 				vm_mouse_motion(&v, x, y);
 			}
 			
 			if (event.type == SDL_MOUSEBUTTONDOWN && !halted) {
-				int x = event.motion.x;
-				int y = event.motion.y;
+				int x = event.button.x;
+				int y = event.button.y;
 
 				renderer_mouse_position(&renderer, &x, &y);
 				vm_mouse_down(&v, event.button.button, x, y);
 			}
 			
-            if (event.type == SDL_QUIT) running = 0;
+            if (event.type == SDL_QUIT) {
+				running = 0;
+				ret = 0;
+			}
 
+			if (event.type == SDL_WINDOWEVENT){
+						if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+							event.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) {
+							renderer_set_scale(&renderer, renderer.scale_mode);
+						}
+			}
+			
 			if (event.type == SDL_KEYDOWN) {
 				switch (event.key.keysym.sym) {
 					case SDLK_F11:
@@ -595,12 +605,7 @@ int main(int argc, char **argv)
 						if (!halted) vm_navigate(&v, TL_NAV_RIGHT);
 						break;
 
-					case SDL_WINDOWEVENT:
-						if (event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
-							event.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED) {
-							renderer_set_scale(&renderer, renderer.scale_mode);
-						}
-						break;
+
 
 					case SDLK_F10:
 						if (!event.key.repeat)

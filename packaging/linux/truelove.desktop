@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=True Love
+Comment=Native engine reimplementation
+Exec=truelove
+Icon=truelove
+Terminal=false
+Categories=Game;

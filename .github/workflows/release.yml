@@ -1,0 +1,158 @@
+name: Build Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux x86-64 AppImage
+    runs-on: ubuntu-22.04
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config \
+            libsdl2-dev libfreetype-dev \
+            libfontconfig-dev desktop-file-utils
+
+      - name: Build
+        run: make -j$(nproc) linux
+
+      - name: Download linuxdeploy
+        run: |
+          curl -fL \
+            https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage \
+            -o "$RUNNER_TEMP/linuxdeploy"
+          chmod +x "$RUNNER_TEMP/linuxdeploy"
+
+      - name: Build AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          mkdir -p AppDir/usr/share/doc/truelove
+
+          cp LICENSE README.md THIRD_PARTY_NOTICES.txt \
+            AppDir/usr/share/doc/truelove/
+
+          "$RUNNER_TEMP/linuxdeploy" \
+            --appdir AppDir \
+            --executable build/linux/release/fc1-midi1/truelove \
+            --desktop-file packaging/linux/truelove.desktop \
+            --icon-file packaging/linux/truelove.svg \
+            --output appimage
+
+          mkdir -p dist
+          mv ./*.AppImage dist/truelove-linux-x86_64.AppImage
+
+      - name: Smoke test
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          chmod +x dist/truelove-linux-x86_64.AppImage
+          ./dist/truelove-linux-x86_64.AppImage --help
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: dist/truelove-linux-x86_64.AppImage
+          if-no-files-found: error
+
+  windows:
+    name: Windows x86-64
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install cross-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential mingw-w64 pkg-config \
+            curl xz-utils zip
+
+      - name: Build dependencies
+        run: ./scripts/build-windows-deps.sh
+
+      - name: Build
+        run: make -j$(nproc) windows
+
+      - name: Package
+        run: |
+          mkdir -p package/truelove
+          cp build/windows/release/fc0-midi1/truelove.exe package/truelove
+          cp build/windows/release/fc0-midi1/SDL2.dll package/truelove
+          cp LICENSE README.md THIRD_PARTY_NOTICES.txt package/truelove
+          cd package
+          zip -r ../truelove-windows-x86_64.zip truelove/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: truelove-windows-x86_64.zip
+          if-no-files-found: error
+
+  switch:
+    name: Nintendo Switch
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        run: |
+          docker run --rm \
+            -v "$PWD:/src" \
+            -w /src \
+            devkitpro/devkita64:latest \
+            bash -c 'make -j$(nproc) switch'
+
+      - name: Package
+        run: |
+          mkdir -p package/truelove
+          cp build/switch/release/fc0-midi1/truelove.nro package/truelove
+          cp LICENSE README.md THIRD_PARTY_NOTICES.txt package/truelove
+          cd package
+          zip -r ../truelove-switch.zip truelove/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: switch
+          path: truelove-switch.zip
+          if-no-files-found: error
+
+  release:
+    name: Create GitHub Release
+    needs: [linux, windows, switch]
+    runs-on: ubuntu-24.04
+
+    if: startsWith(github.ref, 'refs/tags/v')
+
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --generate-notes \
+            dist/*

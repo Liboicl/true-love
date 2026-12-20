@@ -1,14 +1,14 @@
 # True Love — Native Engine Reimplementation
 
-A native reimplementation of the engine used by the Windows visual novel True Love, currently supporting Linux and Windows.
+A native reimplementation of the engine used by the Windows visual novel True Love, currently supporting Linux, Windows, and Nintendo Switch.
 
 The project aims to preserve compatibility with the original game resources while allowing the game to run natively on modern platforms.
 
 ## Project Status
 
-**Version: 0.1.0**
+**Version: 0.2.0**
 
-The desktop engine is functional and supports gameplay using both the English and German game resources.
+The engine is functional and supports gameplay using both the English and German game resources.
 
 All 66 script opcodes used by the original English and German script archives have been implemented. However, complete gameplay compatibility and exact behavioral equivalence with the original engine have not yet been verified.
 
@@ -16,9 +16,11 @@ All 66 script opcodes used by the original English and German script archives ha
 
 - Direct compatibility with original True Love game resources.
 - English and German language support.
-- Faithful reproduction of the original graphics, fonts, animations and sound.
+- Reproduction of the original graphics, fonts, animations, and sound.
 - Compatibility with original saved games and unlocked endings.
-- Windowed and fullscreen gameplay with mouse and keyboard input.
+- Windowed and fullscreen gameplay on desktop platforms.
+- Mouse, keyboard, controller, and touchscreen input.
+- Configurable integer, aspect-preserving, and stretched display scaling.
 
 ## Supported Platforms
 
@@ -26,6 +28,7 @@ All 66 script opcodes used by the original English and German script archives ha
 |---|---|
 | Linux | Working |
 | [Windows](#windows) | Working |
+| [Nintendo Switch](#nintendo-switch) | Working |
 | macOS | Untested |
 
 ## Building
@@ -50,6 +53,7 @@ TinySoundFont is included in the source tree.
 | `make` | Linux (default) |
 | `make linux` | Linux |
 | `make windows` | [Windows (x86-64)](#windows) |
+| `make switch` | [Nintendo Switch](#nintendo-switch) |
 
 ### Windows
 
@@ -73,6 +77,42 @@ The dependency directory (`WINDOWS_DEPS`), compiler prefix (`CROSS_COMPILE`), an
 
 Fontconfig is disabled by default for Windows builds. `SDL2.dll` must accompany the executable at runtime.
 
+### Nintendo Switch
+
+Building for Nintendo Switch requires [devkitPro](https://devkitpro.org/) with devkitA64, libnx, SDL2, and FreeType.
+
+Install the required packages using devkitPro's package manager:
+
+```sh
+dkp-pacman -S switch-dev switch-sdl2 switch-freetype switch-harfbuzz
+```
+
+Ensure the devkitPro environment is configured:
+
+```sh
+export DEVKITPRO=/opt/devkitpro
+export DEVKITA64="$DEVKITPRO/devkitA64"
+export PATH="$DEVKITA64/bin:$PATH"
+```
+
+Build the application:
+
+```sh
+make switch
+```
+
+The resulting homebrew executable will be located at:
+
+```text
+build/switch/release/fc0-midi1/truelove.nro
+```
+
+Copy `truelove.nro` to a directory under `/switch/` on your SD card alongside the original [game data](#game-resources), compatible [fonts](#fonts) in the `fonts/` directory, and `soundfont.sf2` for [MIDI playback](#music).
+
+Launch the application through the Homebrew Menu.
+
+Both touchscreen and controller input are supported.
+
 ### Build configurations
 
 The build configuration can be selected using `CONFIG`.
@@ -81,13 +121,14 @@ The build configuration can be selected using `CONFIG`.
 |---|---|
 | `release` | Optimized build (default) |
 | `debug` | Debug build |
-| `sanitize` | Address and undefined behavior sanitizers |
+| `sanitize` | Address and undefined behavior sanitizers (supported platforms only) |
 
 For example:
 
 ```sh
 make CONFIG=debug
 make windows CONFIG=debug
+make switch CONFIG=debug
 make CONFIG=sanitize
 ```
 
@@ -230,13 +271,12 @@ Other compatible SF2 SoundFonts may work, but instrument balance and playback qu
 |---|---|---|
 | Left mouse button | A | Advance dialogue / select option |
 | Right mouse button | B | Go back / cancel |
-| Arrow Keys | D-pad / Left Analog Stick | Navigate options |
-| Enter | A | Advance dialogue |
-| Space | A | Advance dialogue |
-| Escape | A | Advance dialogue |
-| F11 | Left Stick Click | Toggle fullscreen |
-| F10 | Right Stick Click | Cycle scaling mode |
-| Ctrl+Q | --- | Quit |
+| Arrow keys | D-pad / Left analog stick | Navigate options |
+| Enter / Space / Escape | A | Advance dialogue / confirm |
+| Backspace | B | Go back / cancel |
+| F11 | Left stick click (L3) | Toggle fullscreen (desktop only) |
+| F10 | Right stick click (R3) | Cycle scaling mode |
+| Ctrl+Q | — | Quit (desktop only) |
 
 Holding Enter, Space, or Escape repeatedly advances dialogue, matching the behavior observed in the original game.
 
@@ -245,6 +285,8 @@ Holding Enter, Space, or Escape repeatedly advances dialogue, matching the behav
 - **Integer:** Pixel-perfect integer scaling.
 - **Aspect:** Maximize screen usage while preserving the original aspect ratio.
 - **Stretch:** Fill the entire screen regardless of aspect ratio.
+
+The selected scaling mode is automatically saved in `truelove.ini` in the game resource directory.
 
 ## Command-Line Options
 
@@ -268,7 +310,6 @@ Holding Enter, Space, or Escape repeatedly advances dialogue, matching the behav
 - Not all story routes and endings have been tested.
 - Some engine behaviors are approximations of the original implementation.
 - Font appearance depends on the available fonts.
-- Keyboard menu navigation and controller support are not yet implemented.
 
 ### Cross-Language Save Compatibility
 
@@ -290,6 +331,7 @@ By default, both language versions use the original `SAVE` filename.
 - Complete gameplay compatibility testing
 - Improve visual and timing fidelity
 - Port to other systems
+- Investigate macOS support
 - Improve portability across desktop platforms
 - Establish automated regression tests
 - Package a font that matches the Windows fonts as closely as possible.

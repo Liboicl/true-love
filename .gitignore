@@ -22,6 +22,13 @@
 # Original game resources
 /truelove/
 /font.ttf
+DATG
+MRS
+EFF
+MIDI
+SAVE
+END
+SAVE.*
 
 # Extracted resources
 *.mrs
@@ -29,9 +36,23 @@
 /name_test.dat
 /title_dump.txt
 
+# Local game installations and fonts
+/game/
+/fonts/
+/truelove.ini
+
 # Debug logs
 *.log
 
 /build/
+
+# Cross-compilation dependencies
+/win64-deps/
+
+# Compiled binaries
+*.exe
+*.dll
+*.elf
+*.nro
 
 *.sf2
