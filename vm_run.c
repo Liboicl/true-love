@@ -11,6 +11,7 @@
 #include "save.h"
 #include "path.h"
 #include "log.h"
+#include "config.h"
 
 typedef struct {
     const char *data_dir;
@@ -201,8 +202,28 @@ static int controller_direction(SDL_GameController *c)
     return y < 0 ? TL_NAV_UP : TL_NAV_DOWN;
 }
 
-static int controller_update(tl_controller *c, tl_vm *v, uint32_t now, tl_renderer *renderer)
+static void cycle_scaling(tl_renderer *renderer,
+                          tl_config *config,
+                          const char *config_path)
 {
+    if (renderer_cycle_scale(renderer) < 0) {
+        tl_log(TL_LOG_ERROR,
+            "Failed to change scaling: %s\n",
+            SDL_GetError());
+        return;
+    }
+
+    config->scaling = renderer->scale_mode;
+
+    if (config_save(config, config_path) < 0) {
+        tl_log(TL_LOG_ERROR,
+            "Failed to save configuration: %s\n",
+            config_path);
+    }
+}
+
+static int controller_update(tl_controller *c, tl_vm *v, uint32_t now, tl_renderer *renderer,
+							 tl_config *config, const char *config_path) {
     controller_connect(c);
 
     if (!c->device) return 0;
@@ -246,7 +267,7 @@ static int controller_update(tl_controller *c, tl_vm *v, uint32_t now, tl_render
     int scale = SDL_GameControllerGetButton(
     c->device, SDL_CONTROLLER_BUTTON_RIGHTSTICK);
 
-	if (scale && !c->scale_down) renderer_cycle_scale(renderer);
+	if (scale && !c->scale_down) cycle_scaling(renderer, config, config_path);
 
 	c->scale_down = scale;
 
@@ -336,6 +357,7 @@ int main(int argc, char **argv)
 	int controller_ready = 0;
 
 	tl_options opt;
+	tl_config config;
 
 	int options_result = parse_options(&opt, argc, argv);
 
@@ -352,6 +374,8 @@ int main(int argc, char **argv)
 	char end_path[TL_PATH_CAPACITY];
 	char save_path[TL_PATH_CAPACITY];
 
+	char config_path[1024];
+
 	if (path_join(scripts_path, sizeof scripts_path,
 				  opt.data_dir, opt.script_archive) ||
 		path_join(images_path, sizeof images_path,
@@ -363,11 +387,15 @@ int main(int argc, char **argv)
 		path_join(end_path, sizeof end_path,
 				  opt.data_dir, "END") ||
 		path_join(save_path, sizeof save_path,
-				  opt.data_dir, "SAVE")) {
+				  opt.data_dir, "SAVE") ||
+		path_join(config_path, sizeof config_path,
+				  opt.data_dir, "truelove.ini")) {
 
 		tl_log(TL_LOG_WARNING, "Resource path too long\n");
 		return 1;
 	}
+
+	config_load(&config, config_path);
 
 	if (archive_open(&scripts, scripts_path) != ARCHIVE_OK) {
 		tl_log(TL_LOG_WARNING, "Cannot open archive: %s\n",
@@ -463,6 +491,13 @@ int main(int argc, char **argv)
 				SDL_GetError());
 		goto done;
 	}
+
+	if (renderer_set_scale(&renderer, config.scaling) < 0) {
+		tl_log(TL_LOG_ERROR,
+			"Failed to apply configured scaling: %s\n",
+			SDL_GetError());
+	}
+
     renderer_ready = 1;
 
 	if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) == 0) {
@@ -569,7 +604,7 @@ int main(int argc, char **argv)
 
 					case SDLK_F10:
 						if (!event.key.repeat)
-							renderer_cycle_scale(&renderer);
+							cycle_scaling(&renderer, &config, config_path);
 						break;
 
 					default:
@@ -593,7 +628,7 @@ int main(int argc, char **argv)
 		v.cancel_down = keys[SDL_SCANCODE_BACKSPACE];
 
 		if (controller_ready && !halted) {
-			if (controller_update(&controller, &v, now, &renderer) < 0) {
+			if (controller_update(&controller, &v, now, &renderer, &config, config_path) < 0) {
 				tl_log(TL_LOG_ERROR,
 					   "Invalid controller input destination\n");
 

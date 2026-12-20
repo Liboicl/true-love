@@ -1,5 +1,6 @@
 CORE_SOURCES := \
     archive.c \
+    config.c \
     mrs.c \
     dat.c \
     canvas.c \
